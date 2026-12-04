@@ -34,9 +34,16 @@ function safeAddColumn(sqlite: Database.Database, table: string, column: string,
 }
 
 function bootstrapSchema(sqlite: Database.Database) {
+  sqlite.pragma("busy_timeout = 10000");
+  if (dbPath !== ":memory:") {
+    try {
+      sqlite.pragma("journal_mode = WAL");
+    } catch {
+      // Ignore transient lock if another worker is switching journal_mode concurrently
+    }
+  }
+
   sqlite.exec(`
-    PRAGMA busy_timeout = 5000;
-    PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS bank_connections (
@@ -304,7 +311,7 @@ function hardenFilePermissions(filePath: string) {
 
 function createDb() {
   ensureDbDirectory(dbPath);
-  const sqlite = new Database(dbPath);
+  const sqlite = new Database(dbPath, { timeout: 10000 });
   bootstrapSchema(sqlite);
   hardenFilePermissions(dbPath);
   return { sqlite, db: drizzle(sqlite, { schema }) };

@@ -4,6 +4,9 @@ import path from "node:path";
 export default defineConfig({
   test: {
     environment: "node",
+    env: {
+      DATABASE_PATH: ":memory:",
+    },
   },
   resolve: {
     alias: {
