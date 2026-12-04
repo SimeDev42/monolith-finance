@@ -1,8 +1,13 @@
 <div align="center">
 
-# Monolith
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.svg" />
+  <img alt="Monolith — Local-first personal finance dashboard and encrypted document vault" src="docs/banner-dark.svg" width="100%" />
+</picture>
 
-**Local-first personal finance dashboard & encrypted document vault.**
+<br />
+<br />
 
 [![CI](https://github.com/SimeDev42/monolith-finance/actions/workflows/ci.yml/badge.svg)](https://github.com/SimeDev42/monolith-finance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
