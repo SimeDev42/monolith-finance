@@ -43,7 +43,7 @@
   - **Automatic Background Bank Sync:** Enable unattended syncing in **Settings → General & Banks** with customizable intervals (`15 min` – `24h` or custom minutes), running only while your vault is unlocked.
 - **4-Stage Privacy-First Document Vault**
   - **Extract → Deterministic Censor → Local AI Translation & Structuring → SHA-256 Locked Safe Vault**.
-  - Uploaded PDFs and images are processed in temp storage with `0o600` permissions and immediately shredded inside `finally` blocks.
+  - Uploaded PDFs and images are processed in temp storage with owner-only read/write permissions (`chmod 600`) and immediately shredded inside `finally` blocks.
 - **Streaming Local AI Advisor & Supervised Cleanup**
   - Connects to any local or LAN [Ollama](https://ollama.com) server for streaming financial Q&A, merchant cleanup review queues, and interactive transaction interviews — never sending raw data to third-party LLM APIs.
 - **Always-Safe PII-Free Export**
@@ -60,7 +60,7 @@ flowchart LR
   Proxy -->|"On-Demand & Scheduled Sync"| EB["Enable Banking PSD2 (Optional)"]
   Proxy -->|"ECB Reference Rates"| FX["Frankfurter FX API"]
   Proxy -->|"PII-Redacted Prompts Only"| Ollama["Local / LAN Ollama (Optional)"]
-  Proxy -->|"0o600 Temp File (Deleted Immediately)"| OCR["pdftotext / Python OCR (Optional)"]
+  Proxy -->|"Owner-Only Temp File (Deleted Immediately)"| OCR["pdftotext / Python OCR (Optional)"]
 ```
 
 ---

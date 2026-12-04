@@ -10,7 +10,7 @@ Monolith is designed as a **single-owner, self-hosted personal finance server**:
   - Signed `HttpOnly`, `SameSite=Lax` JWT session cookies (`jose` HS256) with `session_version` revocation on password change.
   - Login/setup brute-force rate limiting (with opt-in `TRUST_PROXY=1` for reverse proxies).
   - Strict CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
-- **Zero-Retention Document Ingestion**: Uploaded PDFs and images are written to OS temp files with `0o600` permissions strictly during extraction and deleted immediately inside `finally` blocks.
+- **Zero-Retention Document Ingestion**: Uploaded PDFs and images are written to OS temp files with owner-only read/write permissions (`chmod 600`) strictly during extraction and deleted immediately inside `finally` blocks.
 
 ## Deployment Guidelines
 
