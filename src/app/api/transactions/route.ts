@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { db, transactions, accounts, categories, categorizationRules, merchantMemory } from "@/db";
+import { db, sqlite, transactions, accounts, categories, categorizationRules, merchantMemory } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { toMinorUnits } from "@/lib/finance/currency";
 import { buildCsvExternalId } from "@/lib/finance/categorizer";
-import { normalizeMerchant, smartCategorizeLocal } from "@/lib/intelligence/learner";
+import { createLocalCategorizer, normalizeMerchant, smartCategorizeLocal } from "@/lib/intelligence/learner";
 import { findTransferPairIds, findTransferPairs, isRevolutRoundup } from "@/lib/intelligence/transfers";
 import { classifyMerchantWithOllama } from "@/lib/intelligence/ollama";
-import { getEurDkkRate } from "@/lib/finance/fx";
+import { getFxRates } from "@/lib/finance/fx";
 import { getEffectiveMonth, shiftYearMonth } from "@/lib/finance/period";
 import { recordDailyNetWorthSnapshot } from "@/lib/enable-banking/sync";
 
@@ -55,12 +55,12 @@ export async function GET(request: NextRequest) {
     db.select().from(accounts),
     db.select().from(categories),
     db.select().from(categorizationRules),
-    getEurDkkRate(),
+    getFxRates(),
   ]);
 
   const txById = new Map(allTxs.map((t) => [t.id, t]));
   const accById = new Map(allAccounts.map((a) => [a.id, a]));
-  const pairs = findTransferPairs(allTxs, fx.rate);
+  const pairs = findTransferPairs(allTxs, fx.rates);
   const transferLinks: Record<
     number,
     { pairIndex: number; peerId: number; peerAccountName: string; direction: "out" | "in"; peerDate: string }
@@ -93,6 +93,11 @@ export async function GET(request: NextRequest) {
   const txType = request.nextUrl.searchParams.get("type") || "all";
 
   const catById = new Map(allCategories.map((c) => [c.id, c]));
+  const isTxTransfer = (tx: (typeof allTxs)[number]) =>
+    tx.isTransfer ||
+    (tx.categoryId !== null &&
+      (catById.get(tx.categoryId)?.type === "transfer" ||
+        catById.get(tx.categoryId)?.slug === "transfer"));
 
   const filtered = allTxs.filter((tx) => {
     if (accountId && tx.accountId !== accountId) return false;
@@ -104,10 +109,11 @@ export async function GET(request: NextRequest) {
       const slug = tx.categoryId ? catById.get(tx.categoryId)?.slug : undefined;
       if (getEffectiveMonth(tx, slug) !== month) return false;
     }
-    if (txType === "income" && (tx.isTransfer || tx.amount <= 0)) return false;
-    if (txType === "expense" && (tx.isTransfer || tx.amount >= 0)) return false;
-    if (txType === "transfer" && !tx.isTransfer) return false;
-    if (txType === "needs_review" && (tx.isTransfer || tx.categoryId !== null)) return false;
+    const txIsTransfer = isTxTransfer(tx);
+    if (txType === "income" && (txIsTransfer || tx.amount <= 0)) return false;
+    if (txType === "expense" && (txIsTransfer || tx.amount >= 0)) return false;
+    if (txType === "transfer" && !txIsTransfer) return false;
+    if (txType === "needs_review" && (txIsTransfer || tx.categoryId !== null)) return false;
     if (
       q &&
       !tx.merchant.toLowerCase().includes(q) &&
@@ -136,17 +142,26 @@ export async function POST(request: NextRequest) {
       db.select().from(transactions),
       db.select().from(accounts),
       db.select().from(categories),
-      getEurDkkRate(),
+      getFxRates(),
     ]);
     const accById = new Map(allAccounts.map((a) => [a.id, a]));
-    const transferCatId = allCats.find((c) => c.slug === "transfer")?.id ?? null;
+    const transferCatId =
+      allCats.find((c) => c.slug === "transfer")?.id ??
+      allCats.find((c) => c.type === "transfer")?.id ??
+      null;
+    const transferCatIds = new Set(
+      allCats.filter((c) => c.type === "transfer" || c.slug === "transfer").map((c) => c.id)
+    );
 
-    const pairIds = findTransferPairIds(allTxs, fx.rate);
+    const pairIds = findTransferPairIds(allTxs, fx.rates);
     const roundupIds = allTxs
       .filter((t) => isRevolutRoundup(t, accById.get(t.accountId)))
       .map((t) => t.id);
+    const transferCatTxIds = allTxs
+      .filter((t) => !t.isTransfer && t.categoryId !== null && transferCatIds.has(t.categoryId))
+      .map((t) => t.id);
 
-    const allMarked = Array.from(new Set([...pairIds, ...roundupIds]));
+    const allMarked = Array.from(new Set([...pairIds, ...roundupIds, ...transferCatTxIds]));
     if (allMarked.length > 0) {
       await db
         .update(transactions)
@@ -166,7 +181,13 @@ export async function POST(request: NextRequest) {
     db.select().from(categories),
     db.select({ merchant: transactions.merchant, description: transactions.description, categoryId: transactions.categoryId }).from(transactions),
   ]);
-  const transferCatId = allCats.find((c) => c.slug === "transfer")?.id ?? null;
+  const transferCatId =
+    allCats.find((c) => c.slug === "transfer")?.id ??
+    allCats.find((c) => c.type === "transfer")?.id ??
+    null;
+  const transferCatIds = new Set(
+    allCats.filter((c) => c.type === "transfer" || c.slug === "transfer").map((c) => c.id)
+  );
   const now = new Date().toISOString();
 
   if (body?.mode === "csv") {
@@ -177,58 +198,68 @@ export async function POST(request: NextRequest) {
     const acc = await db.select().from(accounts).where(eq(accounts.id, parsed.data.accountId)).get();
     if (!acc) return NextResponse.json({ error: "Account not found" }, { status: 404 });
 
-    let imported = 0;
-    let skipped = 0;
+    const localCategorizer = createLocalCategorizer(rules, memory, history);
     const seenKeys = new Map<string, number>();
 
-    for (const row of parsed.data.rows) {
-      const amountMinor = toMinorUnits(row.amountMajor);
-      const baseKey = `${row.bookingDate}_${amountMinor}_${row.merchant}`;
-      const occ = seenKeys.get(baseKey) ?? 0;
-      seenKeys.set(baseKey, occ + 1);
+    const { imported, skipped } = sqlite.transaction(() => {
+      let imp = 0;
+      let skip = 0;
+      let balanceDelta = 0;
 
-      const externalId = buildCsvExternalId(acc.id, row.bookingDate, amountMinor, row.merchant, occ);
-      const roundup = isRevolutRoundup(
-        { amount: amountMinor, currency: acc.currency, merchant: row.merchant, description: row.description || "" },
-        acc
-      );
+      for (const row of parsed.data.rows) {
+        const amountMinor = toMinorUnits(row.amountMajor);
+        const baseKey = `${row.bookingDate}_${amountMinor}_${row.merchant}`;
+        const occ = seenKeys.get(baseKey) ?? 0;
+        seenKeys.set(baseKey, occ + 1);
 
-      let catId: number | null = roundup ? transferCatId : null;
-      if (!catId) {
-        const local = smartCategorizeLocal(row.merchant, row.description || "", rules, memory, history);
-        catId = local?.categoryId ?? null;
-      }
+        const externalId = buildCsvExternalId(acc.id, row.bookingDate, amountMinor, row.merchant, occ);
+        const roundup = isRevolutRoundup(
+          { amount: amountMinor, currency: acc.currency, merchant: row.merchant, description: row.description || "" },
+          acc
+        );
 
-      const res = await db
-        .insert(transactions)
-        .values({
-          accountId: acc.id,
-          categoryId: catId,
-          externalId,
-          amount: amountMinor,
-          currency: acc.currency,
-          bookingDate: row.bookingDate,
-          merchant: row.merchant.slice(0, 120),
-          description: (row.description || "").slice(0, 300),
-          status: "booked",
-          isTransfer: roundup,
-          createdAt: now,
-        })
-        .onConflictDoNothing()
-        .returning({ id: transactions.id });
-
-      if (res.length > 0) {
-        imported++;
-        if (acc.isManual) {
-          await db
-            .update(accounts)
-            .set({ balance: sql`${accounts.balance} + ${amountMinor}`, updatedAt: now })
-            .where(eq(accounts.id, acc.id));
+        let catId: number | null = roundup ? transferCatId : null;
+        if (!catId) {
+          const local = localCategorizer.categorize(row.merchant, row.description || "");
+          catId = local?.categoryId ?? null;
         }
-      } else {
-        skipped++;
+
+        const res = db
+          .insert(transactions)
+          .values({
+            accountId: acc.id,
+            categoryId: catId,
+            externalId,
+            amount: amountMinor,
+            currency: acc.currency,
+            bookingDate: row.bookingDate,
+            merchant: row.merchant.slice(0, 120),
+            description: (row.description || "").slice(0, 300),
+            status: "booked",
+            isTransfer: roundup || (catId !== null && transferCatIds.has(catId)),
+            createdAt: now,
+          })
+          .onConflictDoNothing()
+          .returning({ id: transactions.id })
+          .all();
+
+        if (res.length > 0) {
+          imp++;
+          balanceDelta += amountMinor;
+        } else {
+          skip++;
+        }
       }
-    }
+
+      if (imp > 0 && acc.isManual && balanceDelta !== 0) {
+        db.update(accounts)
+          .set({ balance: sql`${accounts.balance} + ${balanceDelta}`, updatedAt: now })
+          .where(eq(accounts.id, acc.id))
+          .run();
+      }
+
+      return { imported: imp, skipped: skip };
+    })();
 
     if (imported > 0 && acc.isManual) {
       await recordDailyNetWorthSnapshot();
@@ -261,18 +292,22 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const isTransferCat = autoCat != null && transferCatIds.has(autoCat);
+  const resolvedIsTransfer = parsed.data.isTransfer ?? (roundup || isTransferCat);
+  const resolvedCategoryId = autoCat ?? (resolvedIsTransfer ? transferCatId : null);
+
   const [created] = await db
     .insert(transactions)
     .values({
       accountId: acc.id,
-      categoryId: autoCat,
+      categoryId: resolvedCategoryId,
       amount: amountMinor,
       currency: acc.currency,
       bookingDate: parsed.data.bookingDate,
       merchant: parsed.data.merchant,
       description: parsed.data.description || "",
       status: parsed.data.status || "booked",
-      isTransfer: parsed.data.isTransfer ?? roundup,
+      isTransfer: resolvedIsTransfer,
       createdAt: now,
     })
     .returning();
@@ -305,31 +340,45 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (parsed.data.splitPreviousMonth) {
-    const curEffMonth = getEffectiveMonth(existing);
+    const catRow = existing.categoryId
+      ? await db
+          .select({ slug: categories.slug })
+          .from(categories)
+          .where(eq(categories.id, existing.categoryId))
+          .get()
+      : undefined;
+    const curEffMonth = getEffectiveMonth(existing, catRow?.slug);
     const prevMonth = shiftYearMonth(curEffMonth, -1);
     const halfA = Math.round(existing.amount / 2);
     const halfB = existing.amount - halfA;
 
-    const [updated] = await db
-      .update(transactions)
-      .set({ amount: halfA, budgetMonth: curEffMonth })
-      .where(eq(transactions.id, existing.id))
-      .returning();
+    const updated = sqlite.transaction(() => {
+      const [rowA] = db
+        .update(transactions)
+        .set({ amount: halfA, budgetMonth: curEffMonth })
+        .where(eq(transactions.id, existing.id))
+        .returning()
+        .all();
 
-    await db.insert(transactions).values({
-      accountId: existing.accountId,
-      categoryId: existing.categoryId,
-      amount: halfB,
-      currency: existing.currency,
-      bookingDate: existing.bookingDate,
-      budgetMonth: prevMonth,
-      merchant: `${existing.merchant} (Prev Month Split)`,
-      description: existing.description,
-      status: existing.status,
-      isTransfer: existing.isTransfer,
-      notes: existing.notes,
-      createdAt: new Date().toISOString(),
-    });
+      db.insert(transactions)
+        .values({
+          accountId: existing.accountId,
+          categoryId: existing.categoryId,
+          amount: halfB,
+          currency: existing.currency,
+          bookingDate: existing.bookingDate,
+          budgetMonth: prevMonth,
+          merchant: `${existing.merchant} (Prev Month Split)`,
+          description: existing.description,
+          status: existing.status,
+          isTransfer: existing.isTransfer,
+          notes: existing.notes,
+          createdAt: new Date().toISOString(),
+        })
+        .run();
+
+      return rowA;
+    })();
 
     return NextResponse.json({ transaction: updated, split: true });
   }
@@ -340,6 +389,35 @@ export async function PATCH(request: NextRequest) {
   if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes;
   if (parsed.data.merchant !== undefined) updates.merchant = parsed.data.merchant;
   if (parsed.data.budgetMonth !== undefined) updates.budgetMonth = parsed.data.budgetMonth;
+
+  if (parsed.data.categoryId !== undefined || parsed.data.isTransfer !== undefined) {
+    const allCats = await db.select().from(categories);
+    const transferCatIds = new Set(
+      allCats.filter((c) => c.type === "transfer" || c.slug === "transfer").map((c) => c.id)
+    );
+    const transferCatId =
+      allCats.find((c) => c.slug === "transfer")?.id ??
+      allCats.find((c) => c.type === "transfer")?.id ??
+      null;
+
+    if (parsed.data.categoryId !== undefined && parsed.data.isTransfer === undefined) {
+      if (parsed.data.categoryId !== null && transferCatIds.has(parsed.data.categoryId)) {
+        updates.isTransfer = true;
+      } else if (parsed.data.categoryId !== null && existing.isTransfer) {
+        updates.isTransfer = false;
+      }
+    } else if (parsed.data.isTransfer !== undefined && parsed.data.categoryId === undefined) {
+      if (parsed.data.isTransfer === true && existing.categoryId === null && transferCatId !== null) {
+        updates.categoryId = transferCatId;
+      } else if (
+        parsed.data.isTransfer === false &&
+        existing.categoryId !== null &&
+        transferCatIds.has(existing.categoryId)
+      ) {
+        updates.categoryId = null;
+      }
+    }
+  }
 
   const [updated] = await db
     .update(transactions)
@@ -384,7 +462,12 @@ export async function PATCH(request: NextRequest) {
         if (similarIds.length > 0) {
           await db
             .update(transactions)
-            .set({ categoryId: parsed.data.categoryId })
+            .set({
+              categoryId: parsed.data.categoryId,
+              ...(updates.isTransfer !== undefined
+                ? { isTransfer: updates.isTransfer as boolean }
+                : {}),
+            })
             .where(inArray(transactions.id, similarIds));
           updatedSimilarCount = similarIds.length;
         }

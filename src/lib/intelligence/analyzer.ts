@@ -1,4 +1,9 @@
-import { convertMinorUnits, formatMoney, type CurrencyCode } from "@/lib/finance/currency";
+import {
+  convertMinorUnits,
+  formatMoney,
+  type CurrencyCode,
+  type FxRatesMap,
+} from "@/lib/finance/currency";
 import type { CategorizationRuleLike } from "@/lib/finance/categorizer";
 import { normalizeMerchant, smartCategorizeLocal, type MerchantMemoryLike } from "./learner";
 import { getOllamaConfig } from "./ollama";
@@ -50,7 +55,7 @@ export function buildLedgerAnalysis(params: {
   memory: MerchantMemoryLike[];
   dismissedKeys: Set<string>;
   displayCurrency: CurrencyCode;
-  eurToDkkRate: number;
+  eurToDkkRate: number | FxRatesMap;
 }) {
   const { transactions, categories, rules, memory, dismissedKeys, displayCurrency, eurToDkkRate } = params;
 

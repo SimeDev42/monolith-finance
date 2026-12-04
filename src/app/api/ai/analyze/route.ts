@@ -10,11 +10,11 @@ import {
   dismissedSuggestions,
 } from "@/db";
 import { eq, inArray, sql } from "drizzle-orm";
-import { getEurDkkRate } from "@/lib/finance/fx";
+import { getFxRates } from "@/lib/finance/fx";
 import { findTransferPairIds, isRevolutRoundup } from "@/lib/intelligence/transfers";
 import { buildLedgerAnalysis, enrichQuestionsWithOllama } from "@/lib/intelligence/analyzer";
 import { shiftYearMonth } from "@/lib/finance/period";
-import type { CurrencyCode } from "@/lib/finance/currency";
+import { isCurrencyCode, type CurrencyCode } from "@/lib/finance/currency";
 
 const answerSchema = z.object({
   action: z.literal("answer"),
@@ -33,7 +33,9 @@ export async function POST(request: NextRequest) {
   const action = body?.action;
 
   if (action === "scan") {
-    const displayCurrency: CurrencyCode = body?.displayCurrency === "EUR" ? "EUR" : "DKK";
+    const displayCurrency: CurrencyCode = isCurrencyCode(body?.displayCurrency)
+      ? body.displayCurrency
+      : "EUR";
     const useLlm = body?.useLlm !== false;
 
     const [allTxs, allAccounts, allCats, allRules, allMemory, dismissed, fx] = await Promise.all([
@@ -43,14 +45,14 @@ export async function POST(request: NextRequest) {
       db.select().from(categorizationRules),
       db.select().from(merchantMemory),
       db.select().from(dismissedSuggestions),
-      getEurDkkRate(),
+      getFxRates(),
     ]);
 
     const accById = new Map(allAccounts.map((a) => [a.id, a]));
     const transferCatId = allCats.find((c) => c.slug === "transfer")?.id ?? null;
 
-    // 1. Auto-pair internal transfers & mark Revolut roundups
-    const pairIds = findTransferPairIds(allTxs, fx.rate);
+    // 1. Auto-pair internal transfers & mark spare-change roundups
+    const pairIds = findTransferPairIds(allTxs, fx.rates);
     const roundupIds = allTxs
       .filter((t) => isRevolutRoundup(t, accById.get(t.accountId)))
       .map((t) => t.id);
@@ -74,7 +76,7 @@ export async function POST(request: NextRequest) {
       memory: allMemory,
       dismissedKeys: new Set(dismissed.map((d) => d.key)),
       displayCurrency,
-      eurToDkkRate: fx.rate,
+      eurToDkkRate: fx.rates,
     });
 
     // Apply deterministic rule/memory matches immediately

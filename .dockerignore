@@ -1,0 +1,15 @@
+node_modules
+.next
+data
+certificates
+.venv-pdf
+.git
+.env
+.env.*
+!.env.example
+*.pem
+*.db
+*.db-*
+.DS_Store
+npm-debug.log*
+tsconfig.tsbuildinfo

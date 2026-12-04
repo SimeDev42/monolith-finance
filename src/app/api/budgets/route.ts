@@ -3,25 +3,32 @@ import { z } from "zod";
 import { db, budgets, categories, transactions, accounts } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { eq } from "drizzle-orm";
-import { convertMinorUnits, toMinorUnits, type CurrencyCode } from "@/lib/finance/currency";
-import { getEurDkkRate } from "@/lib/finance/fx";
+import {
+  convertMinorUnits,
+  isCurrencyCode,
+  SUPPORTED_CURRENCIES,
+  toMinorUnits,
+  type CurrencyCode,
+} from "@/lib/finance/currency";
+import { getFxRates } from "@/lib/finance/fx";
 import { getEffectiveMonth } from "@/lib/finance/period";
+import { computeBudgetRolloverMinor, shiftMonth } from "@/lib/finance/budget-rollover";
 import { computeSpendingInsights } from "@/lib/intelligence/insights";
 
 const upsertBudgetSchema = z.object({
   categoryId: z.number(),
   monthlyLimitMajor: z.union([z.number(), z.string()]),
-  currency: z.enum(["EUR", "DKK"]).default("DKK"),
+  currency: z.enum(SUPPORTED_CURRENCIES).default("EUR"),
   rolloverEnabled: z.boolean().default(false),
   alertThresholdPct: z.number().min(10).max(100).default(80),
 });
 
 export async function GET(request: NextRequest) {
   await ensureSeeded();
-  const displayCurrency: CurrencyCode =
-    request.nextUrl.searchParams.get("currency") === "EUR" ? "EUR" : "DKK";
+  const rawCurrency = request.nextUrl.searchParams.get("currency");
+  const displayCurrency: CurrencyCode = isCurrencyCode(rawCurrency) ? rawCurrency : "EUR";
   const month = request.nextUrl.searchParams.get("month") || new Date().toISOString().slice(0, 7);
-  const { rate } = await getEurDkkRate();
+  const { rates } = await getFxRates();
 
   const [allBudgets, allCategories, allTxs, allAccounts] = await Promise.all([
     db.select().from(budgets),
@@ -31,41 +38,61 @@ export async function GET(request: NextRequest) {
   ]);
 
   const catById = Object.fromEntries(allCategories.map((c) => [c.id, c]));
+  const prevMonth = shiftMonth(month, -1);
+
   const monthTxs = allTxs.filter(
     (t) =>
       !t.isTransfer &&
       getEffectiveMonth(t, t.categoryId ? catById[t.categoryId]?.slug : undefined) === month
+  );
+  const prevMonthTxs = allTxs.filter(
+    (t) =>
+      !t.isTransfer &&
+      getEffectiveMonth(t, t.categoryId ? catById[t.categoryId]?.slug : undefined) === prevMonth
   );
 
   const items = allBudgets.map((b) => {
     const spent = monthTxs
       .filter((t) => t.amount < 0 && t.categoryId === b.categoryId)
       .reduce(
-        (sum, t) => sum + Math.abs(convertMinorUnits(t.amount, t.currency, displayCurrency, rate)),
+        (sum, t) => sum + Math.abs(convertMinorUnits(t.amount, t.currency, displayCurrency, rates)),
         0
       );
-    const limit = convertMinorUnits(b.monthlyLimit, b.currency, displayCurrency, rate);
+    const prevSpent = prevMonthTxs
+      .filter((t) => t.amount < 0 && t.categoryId === b.categoryId)
+      .reduce(
+        (sum, t) => sum + Math.abs(convertMinorUnits(t.amount, t.currency, displayCurrency, rates)),
+        0
+      );
+    const baseLimit = convertMinorUnits(b.monthlyLimit, b.currency, displayCurrency, rates);
+    const { rolloverMinor, effectiveLimitMinor } = computeBudgetRolloverMinor({
+      monthlyLimitMinor: baseLimit,
+      prevMonthSpentMinor: prevSpent,
+      rolloverEnabled: Boolean(b.rolloverEnabled),
+    });
     return {
       ...b,
       categoryName: catById[b.categoryId]?.name || "Category",
       categoryColor: catById[b.categoryId]?.color || "#64748b",
       budgetGroup: catById[b.categoryId]?.budgetGroup || "wants",
       spent,
-      limit,
-      pct: limit > 0 ? Math.round((spent / limit) * 100) : 0,
+      baseLimit,
+      rolloverAmount: rolloverMinor,
+      limit: effectiveLimitMinor,
+      pct: effectiveLimitMinor > 0 ? Math.round((spent / effectiveLimitMinor) * 100) : 0,
     };
   });
 
   // 50/30/20 breakdown from actual spending + income
   const monthIncome = monthTxs
     .filter((t) => t.amount > 0)
-    .reduce((s, t) => s + convertMinorUnits(t.amount, t.currency, displayCurrency, rate), 0);
+    .reduce((s, t) => s + convertMinorUnits(t.amount, t.currency, displayCurrency, rates), 0);
 
   const groupTotals = { needs: 0, wants: 0, savings: 0 };
   for (const t of monthTxs) {
     if (t.amount >= 0 || !t.categoryId) continue;
     const grp = catById[t.categoryId]?.budgetGroup || "wants";
-    groupTotals[grp] += Math.abs(convertMinorUnits(t.amount, t.currency, displayCurrency, rate));
+    groupTotals[grp] += Math.abs(convertMinorUnits(t.amount, t.currency, displayCurrency, rates));
   }
 
   const insightData = computeSpendingInsights({
@@ -74,7 +101,7 @@ export async function GET(request: NextRequest) {
     categories: allCategories,
     budgets: allBudgets,
     displayCurrency,
-    eurToDkkRate: rate,
+    eurToDkkRate: rates,
   });
 
   return NextResponse.json({

@@ -8,6 +8,7 @@ import { convertMinorUnits, formatMoney, type CurrencyCode } from "@/lib/finance
 export interface MoneyFlowValues {
   workMinor: number;
   suMinor: number;
+  otherIncomeMinor?: number;
   totalIncome: number;
   investMinor: number;
   cushionMinor: number;
@@ -77,11 +78,12 @@ export function MoneyFlowSankey({
   };
 }) {
   const router = useRouter();
-  const { formatNative, eurToDkkRate, hideNumbers } = useCurrency();
+  const { formatNative, secondaryCurrency, fxRates, hideNumbers } = useCurrency();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<{
     x: number;
     y: number;
+    maxX: number;
     title: string;
     amount: number;
     pctIncome: number;
@@ -106,13 +108,16 @@ export function MoneyFlowSankey({
   const X2 = 650;
   const X3 = 895;
 
+  const otherMinor = flow.otherIncomeMinor || 0;
   const hWork = minH(flow.workMinor);
   const hSu = minH(flow.suMinor);
+  const hOther = otherMinor > 0 ? minH(otherMinor) : 0;
   const col0Gap = 32;
-  const col0TotalH = hWork + hSu + col0Gap;
+  const col0TotalH =
+    hWork + hSu + (otherMinor > 0 ? hOther + col0Gap : 0) + col0Gap;
   const col0StartY = PAD_Y + Math.max(0, (USABLE_H - col0TotalH) / 2);
 
-  const hTotal = Math.max(36, hWork + hSu);
+  const hTotal = Math.max(36, hWork + hSu + hOther);
   const yTotal = PAD_Y + Math.max(0, (USABLE_H - hTotal) / 2);
 
   const hInv = minH(flow.investMinor);
@@ -206,7 +211,7 @@ export function MoneyFlowSankey({
     },
     {
       id: "su",
-      label: "SU & Grants",
+      label: "Grants & Benefits",
       amount: flow.suMinor,
       color: "#06b6d4",
       x: X0,
@@ -214,6 +219,20 @@ export function MoneyFlowSankey({
       h: hSu,
       href: categoryIds?.su ? `/transactions?month=${month}&categoryId=${categoryIds.su}` : `/transactions?month=${month}&type=income`,
     },
+    ...(otherMinor > 0
+      ? [
+          {
+            id: "other_income",
+            label: "Other Income",
+            amount: otherMinor,
+            color: "#2dd4bf",
+            x: X0,
+            y: col0StartY + hWork + col0Gap + hSu + col0Gap,
+            h: hOther,
+            href: `/transactions?month=${month}&type=income`,
+          } satisfies SankeyNode,
+        ]
+      : []),
     {
       id: "income",
       label: "Monthly Income",
@@ -292,7 +311,7 @@ export function MoneyFlowSankey({
     },
     {
       id: "su-income",
-      label: "SU & Grants → Monthly Income",
+      label: "Grants & Benefits → Monthly Income",
       from: "su",
       to: "income",
       amount: flow.suMinor,
@@ -303,6 +322,23 @@ export function MoneyFlowSankey({
       y2: nodeMap.income.y + hWork,
       h2: hSu,
     },
+    ...(otherMinor > 0 && nodeMap.other_income
+      ? [
+          {
+            id: "other-income",
+            label: "Other Income → Monthly Income",
+            from: "other_income",
+            to: "income",
+            amount: otherMinor,
+            colorFrom: "#2dd4bf",
+            colorTo: "#34d399",
+            y1: nodeMap.other_income.y,
+            h1: nodeMap.other_income.h,
+            y2: nodeMap.income.y + hWork + hSu,
+            h2: hOther,
+          } satisfies SankeyLink,
+        ]
+      : []),
   ];
 
   const sum2 = Math.max(1, hInv + hCush + hSpend);
@@ -391,6 +427,7 @@ export function MoneyFlowSankey({
     setTooltip({
       x: e.clientX - rect.left + 12,
       y: e.clientY - rect.top - 12,
+      maxX: Math.max(8, rect.width - 240),
       title,
       amount,
       pctIncome: flow.totalIncome > 0 ? Math.round((amount / flow.totalIncome) * 100) : 0,
@@ -398,25 +435,30 @@ export function MoneyFlowSankey({
     });
   }
 
-  const secondaryCurr: CurrencyCode = displayCurrency === "DKK" ? "EUR" : "DKK";
+  const secondaryCurr: CurrencyCode =
+    secondaryCurrency !== displayCurrency
+      ? secondaryCurrency
+      : displayCurrency === "EUR"
+      ? "USD"
+      : "EUR";
 
   return (
     <div className="relative w-full overflow-x-auto">
       {tooltip && (
         <div
-          className="pointer-events-none absolute z-20 rounded-xl border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs shadow-xl backdrop-blur-sm"
-          style={{ left: Math.min(tooltip.x, 760), top: Math.max(8, tooltip.y) }}
+          className="pointer-events-none absolute z-20 rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-xl backdrop-blur-sm"
+          style={{ left: Math.max(8, Math.min(tooltip.x, tooltip.maxX)), top: Math.max(8, tooltip.y) }}
         >
-          <div className="font-semibold text-slate-100">{tooltip.title}</div>
-          <div className="font-mono text-emerald-400 mt-0.5 tabular-nums">
+          <div className="font-semibold text-popover-foreground">{tooltip.title}</div>
+          <div className="font-mono text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
             {formatNative(tooltip.amount, displayCurrency)}
             {!hideNumbers && (
-              <span className="text-slate-400 ml-1.5">
-                (≈ {formatMoney(convertMinorUnits(tooltip.amount, displayCurrency, secondaryCurr, eurToDkkRate), secondaryCurr)})
+              <span className="text-muted-foreground ml-1.5">
+                (≈ {formatMoney(convertMinorUnits(tooltip.amount, displayCurrency, secondaryCurr, fxRates), secondaryCurr)})
               </span>
             )}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
+          <div className="text-[11px] text-muted-foreground mt-0.5">
             {tooltip.pctIncome}% of total income
             {tooltip.pctSpending !== undefined ? ` · ${tooltip.pctSpending}% of spending` : ""}
           </div>
@@ -464,6 +506,13 @@ export function MoneyFlowSankey({
           return (
             <g
               key={n.id}
+              tabIndex={n.href ? 0 : undefined}
+              role={n.href ? "link" : undefined}
+              aria-label={
+                n.href
+                  ? `${n.label}: ${formatNative(n.amount, displayCurrency)}${n.id !== "income" ? ` (${pct}%)` : ""}`
+                  : undefined
+              }
               onMouseMove={(e) => {
                 setHoveredId(n.id);
                 showTip(e, n.label, n.amount, isRight);
@@ -473,14 +522,24 @@ export function MoneyFlowSankey({
                 setTooltip(null);
               }}
               onClick={() => n.href && router.push(n.href)}
-              className="cursor-pointer"
+              onKeyDown={(e) => {
+                if (n.href && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  router.push(n.href);
+                }
+              }}
+              className={
+                n.href
+                  ? "cursor-pointer focus:outline-none focus-visible:opacity-90"
+                  : "cursor-default"
+              }
             >
               <rect x={n.x} y={n.y} width={NODE_W} height={n.h} rx={5} fill={n.color} />
               <text
                 x={labelX}
                 y={n.y + n.h / 2 - (n.subLabel ? 9 : 4)}
                 textAnchor={anchor}
-                className="fill-slate-100 text-[12px] font-semibold"
+                className="fill-foreground text-[12px] font-semibold"
               >
                 {n.label}
               </text>
@@ -488,7 +547,7 @@ export function MoneyFlowSankey({
                 x={labelX}
                 y={n.y + n.h / 2 + (n.subLabel ? 5 : 11)}
                 textAnchor={anchor}
-                className="fill-slate-300 text-[11px] font-mono tabular-nums"
+                className="fill-muted-foreground text-[11px] font-mono tabular-nums"
               >
                 {formatNative(n.amount, displayCurrency)}
                 {n.id !== "income" ? ` (${pct}%)` : ""}
@@ -498,7 +557,7 @@ export function MoneyFlowSankey({
                   x={labelX}
                   y={n.y + n.h / 2 + 18}
                   textAnchor={anchor}
-                  className="fill-slate-500 text-[10px]"
+                  className="fill-muted-foreground/75 text-[10px]"
                 >
                   {n.subLabel}
                 </text>

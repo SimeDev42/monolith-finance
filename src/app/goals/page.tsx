@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Target, Trash2 } from "lucide-react";
 import {
   AreaChart,
   Area,
@@ -12,11 +12,13 @@ import {
   CartesianGrid,
 } from "recharts";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCurrency } from "@/components/CurrencyContext";
-import type { CurrencyCode } from "@/lib/finance/currency";
+import { SUPPORTED_CURRENCIES, type CurrencyCode } from "@/lib/finance/currency";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 
 interface GoalRow {
@@ -37,10 +39,11 @@ export default function GoalsPage() {
   const [type, setType] = useState<GoalRow["type"]>("savings");
   const [targetMajor, setTargetMajor] = useState("");
   const [currentMajor, setCurrentMajor] = useState("");
-  const [currency, setCurrency] = useState<CurrencyCode>("DKK");
+  const [currency, setCurrency] = useState<CurrencyCode>("EUR");
 
   const [monthlySave, setMonthlySave] = useState(4000);
   const [annualReturn, setAnnualReturn] = useState(7);
+  const [confirmDeleteGoal, setConfirmDeleteGoal] = useState<GoalRow | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/goals");
@@ -51,7 +54,13 @@ export default function GoalsPage() {
   }, []);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   async function handleAdd(e: React.FormEvent) {
@@ -79,9 +88,6 @@ export default function GoalsPage() {
     return { year: `Yr ${yr}`, Projected: Math.round(futureVal) };
   });
 
-  const selectCls =
-    "h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
   return (
     <AppShell
       title="Financial Goals & Forecast"
@@ -99,10 +105,14 @@ export default function GoalsPage() {
                 placeholder="Goal name (e.g. Emergency Fund)"
                 className="flex-1 min-w-[180px]"
               />
-              <select value={type} onChange={(e) => setType(e.target.value as GoalRow["type"])} className={selectCls}>
+              <NativeSelect
+                value={type}
+                onChange={(e) => setType(e.target.value as GoalRow["type"])}
+                className="w-auto"
+              >
                 <option value="savings">Savings</option>
                 <option value="debt_payoff">Debt Payoff</option>
-              </select>
+              </NativeSelect>
               <Input
                 required
                 value={currentMajor}
@@ -117,15 +127,18 @@ export default function GoalsPage() {
                 placeholder="Target"
                 className="w-28"
               />
-              <select
+              <NativeSelect
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                className={selectCls}
+                className="w-auto"
               >
-                <option value="DKK">DKK</option>
-                <option value="EUR">EUR</option>
-              </select>
-              <Button type="submit" className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold gap-1.5">
+                {SUPPORTED_CURRENCIES.map((curr) => (
+                  <option key={curr} value={curr}>
+                    {curr}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Button type="submit" className="font-semibold gap-1.5">
                 <Plus className="h-4 w-4" />
                 Add Goal
               </Button>
@@ -133,7 +146,17 @@ export default function GoalsPage() {
           </CardContent>
         </Card>
 
-        {goals.length > 0 && (
+        {goals.length === 0 ? (
+          <Card className="border-dashed">
+            <CardContent className="py-10 text-center space-y-2">
+              <Target className="h-7 w-7 mx-auto text-muted-foreground" />
+              <div className="text-sm font-medium">No savings or debt goals yet</div>
+              <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                Add a target above (e.g. Emergency Fund, House Downpayment, or Loan Payoff) to monitor progress alongside the 15-year forecast below.
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {goals.map((g) => {
               const pct = g.targetAmount > 0 ? Math.round((g.currentAmount / g.targetAmount) * 100) : 0;
@@ -147,8 +170,9 @@ export default function GoalsPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => handleDelete(g.id)}
-                      className="h-7 w-7 text-muted-foreground hover:text-rose-400"
+                      onClick={() => setConfirmDeleteGoal(g)}
+                      aria-label={`Delete goal ${g.name}`}
+                      className="h-7 w-7 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
@@ -190,8 +214,16 @@ export default function GoalsPage() {
                 <span className="text-muted-foreground">Return %:</span>
                 <Input
                   type="number"
+                  min={0}
+                  max={50}
+                  step="0.5"
                   value={annualReturn}
-                  onChange={(e) => setAnnualReturn(Number(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setAnnualReturn(
+                      Number.isFinite(next) ? Math.max(0, Math.min(50, next)) : 0
+                    );
+                  }}
                   className="w-20 h-8"
                 />
               </label>
@@ -200,13 +232,21 @@ export default function GoalsPage() {
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={projection}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="year" stroke="#64748b" fontSize={11} />
-                <YAxis stroke="#64748b" fontSize={11} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="year" stroke="var(--muted-foreground)" fontSize={11} />
+                <YAxis
+                  stroke="var(--muted-foreground)"
+                  fontSize={11}
+                  width={56}
+                  tickFormatter={(v: number) =>
+                    new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(v)
+                  }
+                />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#0f172a",
-                    borderColor: "#334155",
+                    backgroundColor: "var(--popover)",
+                    borderColor: "var(--border)",
+                    color: "var(--popover-foreground)",
                     borderRadius: "10px",
                     fontSize: "12px",
                   }}
@@ -217,6 +257,21 @@ export default function GoalsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteGoal !== null}
+        onOpenChange={(open) => !open && setConfirmDeleteGoal(null)}
+        title="Delete Goal?"
+        description={
+          confirmDeleteGoal ? `Permanently delete goal "${confirmDeleteGoal.name}"?` : ""
+        }
+        confirmLabel="Delete Goal"
+        onConfirm={async () => {
+          if (confirmDeleteGoal) {
+            await handleDelete(confirmDeleteGoal.id);
+          }
+        }}
+      />
     </AppShell>
   );
 }

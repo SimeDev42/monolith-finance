@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { normalizeMerchant, smartCategorizeLocal } from "./learner";
-import { findTransferPairIds, isRevolutRoundup } from "./transfers";
+import { createLocalCategorizer, normalizeMerchant, smartCategorizeLocal } from "./learner";
+import { findTransferPairIds, findTransferPairs, isRevolutRoundup } from "./transfers";
 import { detectRecurringPatterns } from "./recurring-detector";
+import { computeSpendingInsights } from "./insights";
 import { buildLedgerAnalysis } from "./analyzer";
+import { normalizeOllamaUrl } from "./ollama";
 import { normalizeCsvDate } from "@/lib/finance/csv";
 
 describe("intelligence engine", () => {
@@ -110,5 +112,72 @@ describe("intelligence engine", () => {
     expect(analysis.questions.length).toBe(1);
     expect(analysis.questions[0].count).toBe(2);
     expect(analysis.questions[0].transactionIds).toEqual([1, 2]);
+  });
+
+  it("normalizes and validates local/LAN inference API URLs", () => {
+    expect(normalizeOllamaUrl("http://127.0.0.1:11434")).toBe("http://127.0.0.1:11434");
+    expect(normalizeOllamaUrl("192.168.1.50:11434")).toBe("http://192.168.1.50:11434");
+    expect(normalizeOllamaUrl("mac-studio.local:11434/")).toBe("http://mac-studio.local:11434");
+    expect(normalizeOllamaUrl("https://ollama.example.ts.net/api/chat")).toBe(
+      "https://ollama.example.ts.net"
+    );
+    expect(normalizeOllamaUrl("ftp://192.168.1.50:11434")).toBeNull();
+    expect(normalizeOllamaUrl("not a url!")).toBeNull();
+    expect(normalizeOllamaUrl("   ")).toBeNull();
+  });
+
+  it("matches exact same-currency transfers by best date proximity and runs O(N) createLocalCategorizer", () => {
+    // 500.00 DKK vs 501.00 DKK should NOT pair under exact same-currency matching
+    const sameCurrPairs = findTransferPairs(
+      [
+        { id: 1, accountId: 1, amount: -50000, currency: "DKK", bookingDate: "2026-11-10", merchant: "Transfer A", description: "" },
+        { id: 2, accountId: 2, amount: 50100, currency: "DKK", bookingDate: "2026-11-10", merchant: "Near match", description: "" },
+        { id: 3, accountId: 3, amount: 50000, currency: "DKK", bookingDate: "2026-11-11", merchant: "Exact match", description: "" },
+      ],
+      7.46038
+    );
+    expect(sameCurrPairs).toHaveLength(1);
+    expect(sameCurrPairs[0]).toMatchObject({ outTxId: 1, inTxId: 3 });
+
+    const categorizer = createLocalCategorizer(
+      [{ id: 1, pattern: "netto|fotex", matchField: "both", categoryId: 4, priority: 10, isActive: true }],
+      [{ normalizedMerchant: "revolut vault", categoryId: 12, hitCount: 3 }],
+      [
+        { merchant: "Espresso House", description: "Coffee", categoryId: 7 },
+        { merchant: "Espresso House", description: "Latte", categoryId: 7 },
+        { merchant: "Espresso House", description: "Mocha", categoryId: 7 },
+        { merchant: "DSB", description: "Train", categoryId: 5 },
+        { merchant: "DSB", description: "Ticket", categoryId: 5 },
+      ]
+    );
+    expect(categorizer.categorize("Netto 204", "")).toEqual({ categoryId: 4, source: "rule" });
+    expect(categorizer.categorize("Revolut Vault", "")).toEqual({ categoryId: 12, source: "memory" });
+    expect(categorizer.categorize("Espresso House Aarhus", "Coffee")).toEqual({
+      categoryId: 7,
+      source: "classifier",
+    });
+
+    const insights = computeSpendingInsights({
+      transactions: [],
+      accounts: [],
+      categories: [],
+      budgets: [],
+      displayCurrency: "EUR",
+      eurToDkkRate: 7.46038,
+    });
+    expect(insights.roundupsMonthMinor).toBe(0);
+  });
+
+  it("pairs cross-account transfers up to 5 days apart but ignores 6+ day gaps", () => {
+    const pairs = findTransferPairIds([
+      { id: 1, accountId: 1, amount: -250000, currency: "EUR", bookingDate: "2026-11-27", merchant: "Account Reorg", description: "" },
+      { id: 2, accountId: 2, amount: 250000, currency: "EUR", bookingDate: "2026-12-02", merchant: "From Checking", description: "" },
+      { id: 3, accountId: 1, amount: -100000, currency: "EUR", bookingDate: "2026-11-01", merchant: "Too Old Out", description: "" },
+      { id: 4, accountId: 2, amount: 100000, currency: "EUR", bookingDate: "2026-11-07", merchant: "Too Old In", description: "" },
+    ]);
+    expect(pairs.has(1)).toBe(true);
+    expect(pairs.has(2)).toBe(true);
+    expect(pairs.has(3)).toBe(false);
+    expect(pairs.has(4)).toBe(false);
   });
 });

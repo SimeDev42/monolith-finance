@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useCurrency } from "./CurrencyContext";
 
 interface InterviewQuestion {
@@ -68,38 +69,56 @@ export function TransactionInterviewModal({
 
   useEffect(() => {
     if (!open) return;
-    setScanning(true);
-    setIndex(0);
-    setSummaryMsg(null);
-
-    fetch("/api/ai/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "scan", displayCurrency, useLlm: true }),
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        setQuestions(data.questions || []);
-        setCategories(data.categories || []);
-        if ((data.autoMatchedCount || 0) > 0 || (data.transfersMarkedCount || 0) > 0) {
-          setSummaryMsg(
-            `Auto-matched ${data.autoMatchedCount || 0} transaction(s) and paired ${data.transfersMarkedCount || 0} transfer/roundup(s).`
-          );
-        }
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setScanning(true);
+      setIndex(0);
+      setSummaryMsg(null);
+      fetch("/api/ai/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "scan", displayCurrency, useLlm: true }),
       })
-      .finally(() => setScanning(false));
+        .then((r) => r.json())
+        .then((data) => {
+          if (!active) return;
+          setQuestions(data.questions || []);
+          setCategories(data.categories || []);
+          if ((data.autoMatchedCount || 0) > 0 || (data.transfersMarkedCount || 0) > 0) {
+            const matched = data.autoMatchedCount || 0;
+            const transfers = data.transfersMarkedCount || 0;
+            setSummaryMsg(
+              `Auto-matched ${matched} ${matched === 1 ? "transaction" : "transactions"} and paired ${transfers} ${transfers === 1 ? "transfer/roundup" : "transfers/roundups"}.`
+            );
+          }
+        })
+        .finally(() => {
+          if (active) setScanning(false);
+        });
+    });
+    return () => {
+      active = false;
+    };
   }, [open, displayCurrency]);
 
   const current = questions[index];
 
   useEffect(() => {
     if (!current) return;
-    setCleanName(current.suggestedName);
-    setCategoryId(current.suggestedCategoryId ? String(current.suggestedCategoryId) : "");
-    setNotes("");
-    setIsTransfer(current.suggestedIsTransfer);
-    setCountNextMonth(current.hasLateMonthPayday);
-    setRememberRule(true);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setCleanName(current.suggestedName);
+      setCategoryId(current.suggestedCategoryId ? String(current.suggestedCategoryId) : "");
+      setNotes("");
+      setIsTransfer(current.suggestedIsTransfer);
+      setCountNextMonth(current.hasLateMonthPayday);
+      setRememberRule(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [current]);
 
   async function handleSaveNext(e: React.FormEvent) {
@@ -153,7 +172,7 @@ export function TransactionInterviewModal({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-emerald-400" />
+            <Sparkles className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             Deep Transaction Analysis & Interview
           </DialogTitle>
           <DialogDescription>
@@ -163,23 +182,23 @@ export function TransactionInterviewModal({
 
         {scanning ? (
           <div className="py-10 space-y-4 text-center">
-            <Loader2 className="h-7 w-7 animate-spin text-emerald-400 mx-auto" />
+            <Loader2 className="h-7 w-7 animate-spin text-emerald-600 dark:text-emerald-400 mx-auto" />
             <div className="text-sm font-medium">Scanning your ledger & clustering merchants...</div>
             <p className="text-xs text-muted-foreground">
-              Pairing DK ↔ IT transfers, checking Revolut roundups, and preparing questions.
+              Pairing internal transfers, checking spare-change roundups, and preparing questions.
             </p>
           </div>
         ) : questions.length === 0 ? (
           <div className="py-8 text-center space-y-3">
-            <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
+            <CheckCircle2 className="h-10 w-10 text-emerald-600 dark:text-emerald-400 mx-auto" />
             <div className="text-sm font-semibold">All transactions look clean and categorized!</div>
-            {summaryMsg && <p className="text-xs text-emerald-400">{summaryMsg}</p>}
+            {summaryMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{summaryMsg}</p>}
             <Button
               onClick={() => {
                 onCompleted();
                 onOpenChange(false);
               }}
-              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold"
+              className="font-semibold"
             >
               Done
             </Button>
@@ -187,7 +206,7 @@ export function TransactionInterviewModal({
         ) : (
           <form onSubmit={handleSaveNext} className="space-y-4">
             {summaryMsg && (
-              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs text-emerald-300">
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
                 {summaryMsg}
               </div>
             )}
@@ -208,7 +227,7 @@ export function TransactionInterviewModal({
                 <Badge variant={current.isIncome ? "default" : "outline"} className="font-mono">
                   {current.formattedTotal}
                 </Badge>
-                <span className="text-[11px] text-emerald-400">{current.suggestedReason}</span>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">{current.suggestedReason}</span>
               </div>
               <p className="text-sm font-medium leading-snug">{current.questionText}</p>
               {current.sampleDescription && (
@@ -230,10 +249,9 @@ export function TransactionInterviewModal({
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Category</Label>
-                <select
+                <NativeSelect
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                 >
                   <option value="">Uncategorized</option>
                   {categories.map((c) => (
@@ -241,7 +259,7 @@ export function TransactionInterviewModal({
                       {c.name} ({c.type})
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
             </div>
 
@@ -269,7 +287,7 @@ export function TransactionInterviewModal({
 
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">
-                  Remember rule & apply to all {current.count} matching transaction(s)
+                  Remember rule & apply to all {current.count} matching {current.count === 1 ? "transaction" : "transactions"}
                 </span>
                 <Switch checked={rememberRule} onCheckedChange={setRememberRule} />
               </div>
@@ -282,7 +300,7 @@ export function TransactionInterviewModal({
               <Button
                 type="submit"
                 disabled={saving}
-                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold gap-1.5"
+                className="font-semibold gap-1.5"
               >
                 {saving ? "Saving..." : index + 1 >= questions.length ? "Finish" : "Save & Next"}
                 <ArrowRight className="h-3.5 w-3.5" />

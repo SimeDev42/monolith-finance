@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db, recurringItems, accounts, categories, transactions, dismissedSuggestions } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { eq } from "drizzle-orm";
-import { toMinorUnits } from "@/lib/finance/currency";
+import { SUPPORTED_CURRENCIES, toMinorUnits } from "@/lib/finance/currency";
 import { detectRecurringPatterns } from "@/lib/intelligence/recurring-detector";
 
 const createRecurringSchema = z.object({
@@ -11,7 +11,7 @@ const createRecurringSchema = z.object({
   accountId: z.number().nullable().optional(),
   categoryId: z.number().nullable().optional(),
   amountMajor: z.union([z.number(), z.string()]),
-  currency: z.enum(["EUR", "DKK"]).default("DKK"),
+  currency: z.enum(SUPPORTED_CURRENCIES).default("EUR"),
   cadence: z.enum(["weekly", "monthly", "quarterly", "yearly"]).default("monthly"),
   nextDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   type: z.enum(["bill", "subscription", "income"]),

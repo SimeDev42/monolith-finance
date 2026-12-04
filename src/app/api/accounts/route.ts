@@ -3,15 +3,21 @@ import { z } from "zod";
 import { db, accounts, bankConnections } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { eq } from "drizzle-orm";
-import { toMinorUnits } from "@/lib/finance/currency";
+import { SUPPORTED_CURRENCIES, toMinorUnits } from "@/lib/finance/currency";
 import { recordDailyNetWorthSnapshot } from "@/lib/enable-banking/sync";
+import {
+  ACCOUNT_TYPES,
+  FLOW_ROLES,
+  resolveAccountFlowRole,
+} from "@/lib/finance/account-roles";
 
 const createSchema = z.object({
   name: z.string().min(1),
   institution: z.string().min(1).default("Manual"),
-  country: z.enum(["DK", "IT", "OTHER"]).default("DK"),
-  type: z.enum(["checking", "savings", "credit", "investment", "loan", "cash"]),
-  currency: z.enum(["EUR", "DKK"]),
+  country: z.string().trim().min(2).max(16).default("EU"),
+  type: z.enum(ACCOUNT_TYPES),
+  flowRole: z.enum(FLOW_ROLES).nullable().optional(),
+  currency: z.enum(SUPPORTED_CURRENCIES),
   balanceMajor: z.union([z.number(), z.string()]),
   aprPercent: z.number().min(0).max(100).optional(),
   iban: z.string().optional(),
@@ -20,6 +26,8 @@ const createSchema = z.object({
 const patchSchema = z.object({
   id: z.number(),
   name: z.string().min(1).optional(),
+  type: z.enum(ACCOUNT_TYPES).optional(),
+  flowRole: z.enum(FLOW_ROLES).nullable().optional(),
   balanceMajor: z.union([z.number(), z.string()]).optional(),
   isHidden: z.boolean().optional(),
 });
@@ -30,7 +38,13 @@ export async function GET() {
     db.select().from(accounts),
     db.select().from(bankConnections),
   ]);
-  return NextResponse.json({ accounts: allAccounts, connections });
+  return NextResponse.json({
+    accounts: allAccounts.map((a) => ({
+      ...a,
+      effectiveFlowRole: resolveAccountFlowRole(a),
+    })),
+    connections,
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -53,6 +67,7 @@ export async function POST(request: NextRequest) {
       institution: parsed.data.institution,
       country: parsed.data.country,
       type: parsed.data.type,
+      flowRole: parsed.data.flowRole ?? null,
       currency: parsed.data.currency,
       balance: balanceMinor,
       availableBalance: balanceMinor,
@@ -64,7 +79,10 @@ export async function POST(request: NextRequest) {
     .returning();
 
   await recordDailyNetWorthSnapshot();
-  return NextResponse.json({ account: created }, { status: 201 });
+  return NextResponse.json(
+    { account: { ...created, effectiveFlowRole: resolveAccountFlowRole(created) } },
+    { status: 201 }
+  );
 }
 
 export async function PATCH(request: NextRequest) {
@@ -74,11 +92,26 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: "Invalid update payload" }, { status: 400 });
   }
 
+  const existing = await db
+    .select()
+    .from(accounts)
+    .where(eq(accounts.id, parsed.data.id))
+    .get();
+  if (!existing) {
+    return NextResponse.json({ error: "Account not found" }, { status: 404 });
+  }
+
+  const nextType = parsed.data.type ?? existing.type;
   const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
   if (parsed.data.name !== undefined) updates.name = parsed.data.name;
+  if (parsed.data.type !== undefined) updates.type = parsed.data.type;
+  if (parsed.data.flowRole !== undefined) updates.flowRole = parsed.data.flowRole;
   if (parsed.data.isHidden !== undefined) updates.isHidden = parsed.data.isHidden;
   if (parsed.data.balanceMajor !== undefined) {
-    const minor = toMinorUnits(parsed.data.balanceMajor);
+    let minor = toMinorUnits(parsed.data.balanceMajor);
+    if ((nextType === "loan" || nextType === "credit") && minor > 0) {
+      minor = -minor;
+    }
     updates.balance = minor;
     updates.availableBalance = minor;
   }
@@ -90,7 +123,9 @@ export async function PATCH(request: NextRequest) {
     .returning();
 
   await recordDailyNetWorthSnapshot();
-  return NextResponse.json({ account: updated });
+  return NextResponse.json({
+    account: { ...updated, effectiveFlowRole: resolveAccountFlowRole(updated) },
+  });
 }
 
 export async function DELETE(request: NextRequest) {

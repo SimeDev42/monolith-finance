@@ -2,12 +2,19 @@ import { NextResponse, type NextRequest } from "next/server";
 import { db, transactions, categories, recurringItems, appSettings, accounts } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { eq } from "drizzle-orm";
-import { convertMinorUnits, type CurrencyCode } from "@/lib/finance/currency";
-import { getEurDkkRate } from "@/lib/finance/fx";
+import { convertMinorUnits, isCurrencyCode, type CurrencyCode } from "@/lib/finance/currency";
+import { getFxRates } from "@/lib/finance/fx";
 import { getEffectiveMonth } from "@/lib/finance/period";
 import { isRevolutRoundup } from "@/lib/intelligence/transfers";
+import { resolveAccountFlowRole, type FlowRole } from "@/lib/finance/account-roles";
+
+export interface MonthlyActualOverride {
+  cushionDkk: number | null;
+  investDkk: number | null;
+}
 
 export interface FlowConfig {
+  overrideCurrency?: CurrencyCode;
   investPct: number;
   cushionPct: number;
   groceriesDkk: number;
@@ -16,17 +23,20 @@ export interface FlowConfig {
   subscriptionsOverrideDkk: number | null;
   workOverrideDkk: number | null;
   suOverrideDkk: number | null;
+  monthlyActualOverrides: Record<string, MonthlyActualOverride>;
 }
 
 const DEFAULT_FLOW_CONFIG: FlowConfig = {
+  overrideCurrency: "DKK",
   investPct: 15,
   cushionPct: 10,
-  groceriesDkk: 2500,
+  groceriesDkk: 350,
   fixedOverrideDkk: null,
   electricityOverrideDkk: null,
   subscriptionsOverrideDkk: null,
   workOverrideDkk: null,
   suOverrideDkk: null,
+  monthlyActualOverrides: {},
 };
 
 async function getFlowConfig(): Promise<FlowConfig> {
@@ -37,7 +47,18 @@ async function getFlowConfig(): Promise<FlowConfig> {
     .get();
   if (!row) return DEFAULT_FLOW_CONFIG;
   try {
-    return { ...DEFAULT_FLOW_CONFIG, ...JSON.parse(row.value) };
+    const parsed = JSON.parse(row.value) as Partial<FlowConfig>;
+    const rawOverrides =
+      parsed.monthlyActualOverrides &&
+      typeof parsed.monthlyActualOverrides === "object" &&
+      !Array.isArray(parsed.monthlyActualOverrides)
+        ? parsed.monthlyActualOverrides
+        : {};
+    return {
+      ...DEFAULT_FLOW_CONFIG,
+      ...parsed,
+      monthlyActualOverrides: rawOverrides,
+    };
   } catch {
     return DEFAULT_FLOW_CONFIG;
   }
@@ -45,12 +66,12 @@ async function getFlowConfig(): Promise<FlowConfig> {
 
 export async function GET(request: NextRequest) {
   await ensureSeeded();
-  const displayCurrency: CurrencyCode =
-    request.nextUrl.searchParams.get("currency") === "EUR" ? "EUR" : "DKK";
+  const rawCurrency = request.nextUrl.searchParams.get("currency");
+  const displayCurrency: CurrencyCode = isCurrencyCode(rawCurrency) ? rawCurrency : "EUR";
   const month = request.nextUrl.searchParams.get("month") || new Date().toISOString().slice(0, 7);
 
-  const [{ rate }, config, allTxs, allCats, allRecurring, allAccounts] = await Promise.all([
-    getEurDkkRate(),
+  const [{ rates: fxRates }, config, allTxs, allCats, allRecurring, allAccounts] = await Promise.all([
+    getFxRates(),
     getFlowConfig(),
     db.select().from(transactions),
     db.select().from(categories),
@@ -61,13 +82,25 @@ export async function GET(request: NextRequest) {
   const catById = new Map(allCats.map((c) => [c.id, c]));
   const catBySlug = new Map(allCats.map((c) => [c.slug, c.id]));
   const accById = new Map(allAccounts.map((a) => [a.id, a]));
+  const roleByAccountId = new Map<number, FlowRole>(
+    allAccounts.map((a) => [a.id, resolveAccountFlowRole(a)])
+  );
 
   const allMonthTxs = allTxs.filter((t) => {
+    if (roleByAccountId.get(t.accountId) === "excluded") return false;
     const slug = t.categoryId ? catById.get(t.categoryId)?.slug : undefined;
     return getEffectiveMonth(t, slug) === month;
   });
 
-  const monthTxs = allMonthTxs.filter((t) => !t.isTransfer);
+  const monthTxs = allMonthTxs.filter(
+    (t) =>
+      !t.isTransfer &&
+      !(
+        t.categoryId &&
+        (catById.get(t.categoryId)?.type === "transfer" ||
+          catById.get(t.categoryId)?.slug === "transfer")
+      )
+  );
 
   let workMinor = 0;
   let suMinor = 0;
@@ -81,21 +114,29 @@ export async function GET(request: NextRequest) {
   const extraCatSpend = new Map<number, number>();
   let uncategorizedExpenseMinor = 0;
 
-  // Count actual cushion fund inflows (including Revolut roundups) & investment transfers
+  // Count net inflows (floored at 0) into cushion & investment role accounts + Revolut roundups
+  let cushionNetMinor = 0;
+  let investNetMinor = 0;
+  let roundupCushionMinor = 0;
   for (const tx of allMonthTxs) {
     const acc = accById.get(tx.accountId);
-    const amt = convertMinorUnits(tx.amount, tx.currency, displayCurrency, rate);
-    if (tx.amount > 0 && isRevolutRoundup(tx, acc)) {
-      actualCushionMinor += amt;
-    } else if (tx.amount > 0 && acc && /cushion|vault|pocket/i.test(acc.name)) {
-      actualCushionMinor += amt;
-    } else if (tx.amount > 0 && acc?.type === "investment") {
-      actualInvestMinor += amt;
+    const role = roleByAccountId.get(tx.accountId) ?? "operating";
+    const amt = convertMinorUnits(tx.amount, tx.currency, displayCurrency, fxRates);
+    if (role === "cushion") {
+      cushionNetMinor += amt;
+    } else if (role === "investment") {
+      investNetMinor += amt;
+    } else if (tx.amount > 0 && isRevolutRoundup(tx, acc)) {
+      roundupCushionMinor += amt;
     }
   }
+  actualCushionMinor = Math.max(0, cushionNetMinor) + roundupCushionMinor;
+  actualInvestMinor = Math.max(0, investNetMinor);
 
   for (const tx of monthTxs) {
-    const amt = convertMinorUnits(tx.amount, tx.currency, displayCurrency, rate);
+    const role = roleByAccountId.get(tx.accountId) ?? "operating";
+    if (role !== "operating") continue;
+    const amt = convertMinorUnits(tx.amount, tx.currency, displayCurrency, fxRates);
     const cat = tx.categoryId ? catById.get(tx.categoryId) : undefined;
     const slug = cat?.slug || "";
     const text = `${tx.merchant} ${tx.description}`.toLowerCase();
@@ -117,7 +158,7 @@ export async function GET(request: NextRequest) {
       const absAmt = Math.abs(amt);
       if (slug === "investments") {
         actualInvestMinor += absAmt;
-      } else if (/el|electricity|orsted|ørsted|ewii|energi|andel/i.test(text)) {
+      } else if (/\b(el|elregning|electricity|orsted|ørsted|ewii|energi|andel)\b/i.test(text)) {
         electricityMinor += absAmt;
       } else if (slug === "rent" || slug === "utilities" || /husleje|rent|heat|varme|water|vand|internet|laundry|vask/i.test(text)) {
         fixedMinor += absAmt;
@@ -136,14 +177,25 @@ export async function GET(request: NextRequest) {
   if (subscriptionsMinor === 0) {
     subscriptionsMinor = allRecurring
       .filter((r) => r.isActive && r.type === "subscription" && r.amount < 0)
-      .reduce(
-        (s, r) => s + Math.abs(convertMinorUnits(r.amount, r.currency, displayCurrency, rate)),
-        0
-      );
+      .reduce((s, r) => {
+        const monthlyFactor =
+          r.cadence === "weekly"
+            ? 52 / 12
+            : r.cadence === "quarterly"
+            ? 1 / 3
+            : r.cadence === "yearly"
+            ? 1 / 12
+            : 1;
+        const converted = Math.abs(convertMinorUnits(r.amount, r.currency, displayCurrency, fxRates));
+        return s + Math.round(converted * monthlyFactor);
+      }, 0);
   }
 
-  const dkkToDisplay = (dkkMajor: number) =>
-    convertMinorUnits(Math.round(dkkMajor * 100), "DKK", displayCurrency, rate);
+  const overrideSourceCurrency: CurrencyCode = isCurrencyCode(config.overrideCurrency)
+    ? config.overrideCurrency
+    : "DKK";
+  const dkkToDisplay = (majorVal: number) =>
+    convertMinorUnits(Math.round(majorVal * 100), overrideSourceCurrency, displayCurrency, fxRates);
 
   if (config.workOverrideDkk !== null) workMinor = dkkToDisplay(config.workOverrideDkk);
   if (config.suOverrideDkk !== null) suMinor = dkkToDisplay(config.suOverrideDkk);
@@ -153,6 +205,14 @@ export async function GET(request: NextRequest) {
   }
   if (config.subscriptionsOverrideDkk !== null) {
     subscriptionsMinor = dkkToDisplay(config.subscriptionsOverrideDkk);
+  }
+
+  const monthOverride = config.monthlyActualOverrides?.[month];
+  if (typeof monthOverride?.cushionDkk === "number") {
+    actualCushionMinor = dkkToDisplay(monthOverride.cushionDkk);
+  }
+  if (typeof monthOverride?.investDkk === "number") {
+    actualInvestMinor = dkkToDisplay(monthOverride.investDkk);
   }
 
   const coreSlugs = new Set(["rent", "utilities", "groceries", "subscriptions", "investments"]);
@@ -177,7 +237,7 @@ export async function GET(request: NextRequest) {
   const extraTotalMinor = extraCategories.reduce((s, c) => s + c.amountMinor, 0);
 
   const groceriesPlannedMinor = dkkToDisplay(config.groceriesDkk);
-  const totalIncome = workMinor + suMinor;
+  const totalIncome = workMinor + suMinor + otherIncomeMinor;
 
   const investMinor = Math.round((totalIncome * config.investPct) / 100);
   const cushionMinor = Math.round((totalIncome * config.cushionPct) / 100);
@@ -197,11 +257,38 @@ export async function GET(request: NextRequest) {
   const actualGuiltFreeMinor = Math.max(0, actualSpendingMinor - actualAllocated);
   const actualDeficitMinor = Math.max(0, actualAllocated - actualSpendingMinor);
 
+  const accountsByRole: Record<
+    FlowRole,
+    Array<{ id: number; name: string; institution: string; type: string; flowRole: FlowRole }>
+  > = {
+    operating: [],
+    cushion: [],
+    investment: [],
+    excluded: [],
+  };
+  for (const acc of allAccounts) {
+    if (acc.isHidden) continue;
+    const role = roleByAccountId.get(acc.id) ?? "operating";
+    accountsByRole[role].push({
+      id: acc.id,
+      name: acc.name,
+      institution: acc.institution,
+      type: acc.type,
+      flowRole: role,
+    });
+  }
+
   return NextResponse.json({
     month,
     displayCurrency,
-    eurToDkkRate: rate,
+    eurToDkkRate: fxRates.DKK,
+    fxRates,
     config,
+    monthActualOverride: {
+      cushionDkk: monthOverride?.cushionDkk ?? null,
+      investDkk: monthOverride?.investDkk ?? null,
+    },
+    accountsByRole,
     categoryIds: {
       salary: catBySlug.get("salary") ?? null,
       su: catBySlug.get("su-grants") ?? null,
@@ -251,15 +338,61 @@ export async function POST(request: NextRequest) {
   if (!body) return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
 
   const current = await getFlowConfig();
+  const nextOverrides = { ...(current.monthlyActualOverrides || {}) };
+  if (typeof body.month === "string" && /^\d{4}-\d{2}$/.test(body.month)) {
+    if (body.resetMonthOverrides === true) {
+      delete nextOverrides[body.month];
+    } else if (
+      body.actualCushionOverrideDkk !== undefined ||
+      body.actualInvestOverrideDkk !== undefined
+    ) {
+      const existing = nextOverrides[body.month] || { cushionDkk: null, investDkk: null };
+      const cushionDkk =
+        body.actualCushionOverrideDkk === null
+          ? null
+          : typeof body.actualCushionOverrideDkk === "number" &&
+            Number.isFinite(body.actualCushionOverrideDkk)
+          ? Math.max(0, body.actualCushionOverrideDkk)
+          : existing.cushionDkk;
+      const investDkk =
+        body.actualInvestOverrideDkk === null
+          ? null
+          : typeof body.actualInvestOverrideDkk === "number" &&
+            Number.isFinite(body.actualInvestOverrideDkk)
+          ? Math.max(0, body.actualInvestOverrideDkk)
+          : existing.investDkk;
+
+      if (cushionDkk === null && investDkk === null) {
+        delete nextOverrides[body.month];
+      } else {
+        nextOverrides[body.month] = { cushionDkk, investDkk };
+      }
+    }
+  }
+
+  const nextInvestPct =
+    typeof body.investPct === "number"
+      ? Math.max(0, Math.min(100, body.investPct))
+      : current.investPct;
+  const rawCushionPct =
+    typeof body.cushionPct === "number"
+      ? Math.max(0, Math.min(100, body.cushionPct))
+      : current.cushionPct;
+  const nextCushionPct = Math.min(rawCushionPct, Math.max(0, 100 - nextInvestPct));
+
   const next: FlowConfig = {
-    investPct: typeof body.investPct === "number" ? Math.max(0, Math.min(80, body.investPct)) : current.investPct,
-    cushionPct: typeof body.cushionPct === "number" ? Math.max(0, Math.min(80, body.cushionPct)) : current.cushionPct,
+    overrideCurrency: isCurrencyCode(body.overrideCurrency)
+      ? body.overrideCurrency
+      : current.overrideCurrency ?? "DKK",
+    investPct: nextInvestPct,
+    cushionPct: nextCushionPct,
     groceriesDkk: typeof body.groceriesDkk === "number" ? Math.max(0, body.groceriesDkk) : current.groceriesDkk,
     fixedOverrideDkk: body.fixedOverrideDkk === null ? null : typeof body.fixedOverrideDkk === "number" ? body.fixedOverrideDkk : current.fixedOverrideDkk,
     electricityOverrideDkk: body.electricityOverrideDkk === null ? null : typeof body.electricityOverrideDkk === "number" ? body.electricityOverrideDkk : current.electricityOverrideDkk,
     subscriptionsOverrideDkk: body.subscriptionsOverrideDkk === null ? null : typeof body.subscriptionsOverrideDkk === "number" ? body.subscriptionsOverrideDkk : current.subscriptionsOverrideDkk,
     workOverrideDkk: body.workOverrideDkk === null ? null : typeof body.workOverrideDkk === "number" ? body.workOverrideDkk : current.workOverrideDkk,
     suOverrideDkk: body.suOverrideDkk === null ? null : typeof body.suOverrideDkk === "number" ? body.suOverrideDkk : current.suOverrideDkk,
+    monthlyActualOverrides: nextOverrides,
   };
 
   await db

@@ -3,11 +3,17 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCurrency } from "@/components/CurrencyContext";
-import { convertMinorUnits, type CurrencyCode } from "@/lib/finance/currency";
+import {
+  convertMinorUnits,
+  SUPPORTED_CURRENCIES,
+  type CurrencyCode,
+} from "@/lib/finance/currency";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 
@@ -35,16 +41,17 @@ interface DetectedPattern {
 }
 
 export default function RecurringPage() {
-  const { displayCurrency, eurToDkkRate, formatNative, formatConverted } = useCurrency();
+  const { displayCurrency, fxRates, formatNative, formatConverted } = useCurrency();
   const [items, setItems] = useState<RecurringRow[]>([]);
   const [detected, setDetected] = useState<DetectedPattern[]>([]);
 
   const [name, setName] = useState("");
   const [amountMajor, setAmountMajor] = useState("");
-  const [currency, setCurrency] = useState<CurrencyCode>("DKK");
+  const [currency, setCurrency] = useState<CurrencyCode>("EUR");
   const [cadence, setCadence] = useState<RecurringRow["cadence"]>("monthly");
   const [type, setType] = useState<RecurringRow["type"]>("subscription");
   const [nextDueDate, setNextDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<RecurringRow | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/recurring");
@@ -72,7 +79,13 @@ export default function RecurringPage() {
   }
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   async function handleAdd(e: React.FormEvent) {
@@ -110,7 +123,7 @@ export default function RecurringPage() {
       (sum, i) =>
         sum +
         Math.round(
-          Math.abs(convertMinorUnits(i.amount, i.currency, displayCurrency, eurToDkkRate)) *
+          Math.abs(convertMinorUnits(i.amount, i.currency, displayCurrency, fxRates)) *
             monthlyFactor(i.cadence)
         ),
       0
@@ -122,19 +135,16 @@ export default function RecurringPage() {
       (sum, i) =>
         sum +
         Math.round(
-          convertMinorUnits(i.amount, i.currency, displayCurrency, eurToDkkRate) *
+          convertMinorUnits(i.amount, i.currency, displayCurrency, fxRates) *
             monthlyFactor(i.cadence)
         ),
       0
     );
 
-  const selectCls =
-    "h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
   return (
     <AppShell
       title="Recurring Bills & Subscriptions"
-      subtitle="Track fixed monthly obligations, subscriptions, and recurring income (SU + salary)"
+      subtitle="Track fixed monthly obligations, subscriptions, and recurring income"
       onSynced={load}
     >
       <div className="space-y-6">
@@ -144,7 +154,7 @@ export default function RecurringPage() {
               <CardDescription className="text-xs">Monthly Recurring Income</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold tabular-nums text-emerald-400">
+              <div className="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {formatNative(monthlyIncome, displayCurrency)}
               </div>
             </CardContent>
@@ -154,7 +164,7 @@ export default function RecurringPage() {
               <CardDescription className="text-xs">Monthly Bills & Subscriptions</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold tabular-nums text-rose-400">
+              <div className="text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
                 {formatNative(monthlyBills, displayCurrency)}
               </div>
             </CardContent>
@@ -178,7 +188,7 @@ export default function RecurringPage() {
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Name (e.g. FitnessX, Kollegie)"
+                placeholder="Name (e.g. Rent, Gym, Streaming)"
                 className="flex-1 min-w-[160px]"
               />
               <Input
@@ -188,40 +198,43 @@ export default function RecurringPage() {
                 placeholder="Amount"
                 className="w-28"
               />
-              <select
+              <NativeSelect
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                className={selectCls}
+                className="w-auto"
               >
-                <option value="DKK">DKK</option>
-                <option value="EUR">EUR</option>
-              </select>
-              <select
+                {SUPPORTED_CURRENCIES.map((curr) => (
+                  <option key={curr} value={curr}>
+                    {curr}
+                  </option>
+                ))}
+              </NativeSelect>
+              <NativeSelect
                 value={type}
                 onChange={(e) => setType(e.target.value as RecurringRow["type"])}
-                className={selectCls}
+                className="w-auto"
               >
                 <option value="subscription">Subscription</option>
                 <option value="bill">Bill</option>
                 <option value="income">Income</option>
-              </select>
-              <select
+              </NativeSelect>
+              <NativeSelect
                 value={cadence}
                 onChange={(e) => setCadence(e.target.value as RecurringRow["cadence"])}
-                className={selectCls}
+                className="w-auto"
               >
                 <option value="monthly">Monthly</option>
                 <option value="weekly">Weekly</option>
                 <option value="quarterly">Quarterly</option>
                 <option value="yearly">Yearly</option>
-              </select>
+              </NativeSelect>
               <Input
                 type="date"
                 value={nextDueDate}
                 onChange={(e) => setNextDueDate(e.target.value)}
                 className="w-40"
               />
-              <Button type="submit" className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold gap-1.5">
+              <Button type="submit" className="font-semibold gap-1.5">
                 <Plus className="h-4 w-4" />
                 Add
               </Button>
@@ -234,7 +247,7 @@ export default function RecurringPage() {
             <CardHeader className="pb-2">
               <div className="text-sm font-semibold">Detected Recurring Patterns</div>
               <CardDescription className="text-xs">
-                Automatically discovered from your transaction history (excluding Revolut roundups)
+                Automatically discovered from your transaction history (excluding spare-change roundups)
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
@@ -243,20 +256,20 @@ export default function RecurringPage() {
                   key={d.key}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background/60 p-3 text-xs"
                 >
-                  <div>
-                    <div className="font-medium flex items-center gap-2">
-                      {d.name}
-                      <Badge variant="outline">{d.cadence}</Badge>
-                      <Badge variant="secondary">{d.occurrences}x seen</Badge>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium flex flex-wrap items-center gap-2">
+                      <span className="truncate" title={d.name}>{d.name}</span>
+                      <Badge variant="outline" className="shrink-0">{d.cadence}</Badge>
+                      <Badge variant="secondary" className="shrink-0">{d.occurrences}x seen</Badge>
                       {d.priceHikePct !== null && (
-                        <Badge variant="destructive">+{d.priceHikePct}% price hike</Badge>
+                        <Badge variant="destructive" className="shrink-0">+{d.priceHikePct}% price hike</Badge>
                       )}
                     </div>
                     <div className="text-muted-foreground mt-0.5">
                       Next est: {d.nextDueDate} · {formatNative(d.amount, d.currency, { showSign: true })}
                     </div>
                   </div>
-                  <Button size="sm" variant="secondary" onClick={() => trackDetected(d)}>
+                  <Button size="sm" variant="secondary" onClick={() => trackDetected(d)} className="shrink-0">
                     Track
                   </Button>
                 </div>
@@ -273,15 +286,23 @@ export default function RecurringPage() {
               </div>
             ) : (
               items.map((item) => (
-                <div key={item.id} className="p-4 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <Switch checked={item.isActive} onCheckedChange={() => toggleActive(item)} />
-                    <div>
-                      <div className={`text-sm font-medium ${item.isActive ? "" : "text-muted-foreground line-through"}`}>
+                <div key={item.id} className="p-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Switch
+                      checked={item.isActive}
+                      aria-label={`Toggle ${item.name}`}
+                      onCheckedChange={() => toggleActive(item)}
+                      className="shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div
+                        title={item.name}
+                        className={`text-sm font-medium truncate ${item.isActive ? "" : "text-muted-foreground line-through"}`}
+                      >
                         {item.name}
                       </div>
-                      <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
-                        <Badge variant="outline" className="text-[10px] py-0">
+                      <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2 mt-0.5">
+                        <Badge variant="outline" className="text-[10px] py-0 shrink-0">
                           {item.type}
                         </Badge>
                         <span>{item.cadence}</span>
@@ -289,9 +310,9 @@ export default function RecurringPage() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 shrink-0">
                     <div className="text-right">
-                      <div className={`text-sm font-semibold tabular-nums ${item.amount >= 0 ? "text-emerald-400" : ""}`}>
+                      <div className={`text-sm font-semibold tabular-nums ${item.amount >= 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
                         {formatNative(item.amount, item.currency, { showSign: true })}
                       </div>
                       {item.currency !== displayCurrency && (
@@ -303,8 +324,9 @@ export default function RecurringPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => handleDelete(item.id)}
-                      className="h-8 w-8 text-muted-foreground hover:text-rose-400"
+                      onClick={() => setConfirmDeleteItem(item)}
+                      aria-label={`Delete recurring item ${item.name}`}
+                      className="h-8 w-8 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
@@ -315,6 +337,23 @@ export default function RecurringPage() {
           </CardContent>
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteItem !== null}
+        onOpenChange={(open) => !open && setConfirmDeleteItem(null)}
+        title="Delete Recurring Item?"
+        description={
+          confirmDeleteItem
+            ? `Permanently delete recurring item "${confirmDeleteItem.name}"?`
+            : ""
+        }
+        confirmLabel="Delete Item"
+        onConfirm={async () => {
+          if (confirmDeleteItem) {
+            await handleDelete(confirmDeleteItem.id);
+          }
+        }}
+      />
     </AppShell>
   );
 }

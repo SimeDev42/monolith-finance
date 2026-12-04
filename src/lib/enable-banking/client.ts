@@ -116,7 +116,7 @@ export async function getAccountTransactions(
   const all: EnableBankingTransaction[] = [];
   let continuationKey: string | undefined;
 
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < 50; page++) {
     const params = new URLSearchParams();
     if (dateFrom) params.set("date_from", dateFrom);
     if (continuationKey) params.set("continuation_key", continuationKey);
@@ -130,8 +130,14 @@ export async function getAccountTransactions(
     if (data.transactions?.length) {
       all.push(...data.transactions);
     }
-    if (!data.continuation_key) break;
     continuationKey = data.continuation_key;
+    if (!continuationKey) break;
+  }
+
+  if (continuationKey) {
+    console.warn(
+      `[enable-banking] Transaction pagination reached 50-page limit for account ${accountUid}; older transactions may remain.`
+    );
   }
 
   return all;

@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Sparkles, Send, Bot, User, Loader2 } from "lucide-react";
-import { Progress } from "@/components/ui/progress";
+import React, { useEffect, useRef, useState } from "react";
+import { Sparkles, Send, Bot, User, Loader2, Square } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useCurrency } from "@/components/CurrencyContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,7 +16,7 @@ interface ChatMessage {
 
 const SUGGESTIONS = [
   "Where am I spending the most in the last 30 days?",
-  "How much did Revolut roundups save me this month?",
+  "How much did spare-change roundups save me this month?",
   "Compare my expenses against my income and savings rate.",
   "Which recurring bills are coming up next?",
 ];
@@ -27,21 +26,29 @@ export default function AssistantPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [streamingStarted, setStreamingStarted] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!loading) {
-      setProgress(0);
-      setElapsedSec(0);
-      return;
-    }
+    if (!loading || streamingStarted) return;
     const timer = setInterval(() => {
       setElapsedSec((s) => s + 1);
-      setProgress((p) => (p < 92 ? Math.min(92, p + Math.max(2, (92 - p) * 0.12)) : p));
-    }, 500);
+    }, 1000);
     return () => clearInterval(timer);
-  }, [loading]);
+  }, [loading, streamingStarted]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, loading]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const [aiStatus, setAiStatus] = useState<{
     available: boolean;
     selectedModel: string;
@@ -55,6 +62,10 @@ export default function AssistantPage() {
       .catch(() => {});
   }, []);
 
+  function stopStreaming() {
+    abortRef.current?.abort();
+  }
+
   async function sendMessage(text: string) {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
@@ -63,28 +74,81 @@ export default function AssistantPage() {
     setMessages(nextMessages);
     setInput("");
     setLoading(true);
+    setStreamingStarted(false);
+    setElapsedSec(0);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMessages, displayCurrency }),
+        body: JSON.stringify({ messages: nextMessages, displayCurrency, stream: true }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      setMessages([
-        ...nextMessages,
-        {
-          role: "assistant",
-          content: data.reply || data.error || "No response received.",
-        },
-      ]);
-    } catch {
-      setMessages([
-        ...nextMessages,
-        { role: "assistant", content: "Failed to reach the local AI endpoint." },
-      ]);
+
+      const contentType = res.headers.get("content-type") || "";
+      if (res.ok && contentType.includes("text/plain") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let assembled = "";
+        let appended = false;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const chunk = decoder.decode(value, { stream: true });
+          if (!chunk) continue;
+          assembled += chunk;
+          if (!appended) {
+            appended = true;
+            setStreamingStarted(true);
+            setMessages([...nextMessages, { role: "assistant", content: assembled }]);
+          } else {
+            setMessages([...nextMessages, { role: "assistant", content: assembled }]);
+          }
+        }
+        const tail = decoder.decode();
+        if (tail) {
+          assembled += tail;
+          setMessages([...nextMessages, { role: "assistant", content: assembled }]);
+        } else if (!appended) {
+          setMessages([
+            ...nextMessages,
+            { role: "assistant", content: "No response from local model." },
+          ]);
+        }
+      } else {
+        const data = await res.json().catch(() => null);
+        setMessages([
+          ...nextMessages,
+          {
+            role: "assistant",
+            content: data?.reply || data?.error || "No response received.",
+          },
+        ]);
+      }
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          if (last?.role === "assistant" && prev.length > nextMessages.length) {
+            return prev;
+          }
+          return [...nextMessages, { role: "assistant", content: "Generation stopped." }];
+        });
+      } else {
+        setMessages([
+          ...nextMessages,
+          { role: "assistant", content: "Failed to reach the local AI endpoint." },
+        ]);
+      }
     } finally {
+      abortRef.current = null;
       setLoading(false);
+      setStreamingStarted(false);
+      setElapsedSec(0);
     }
   }
 
@@ -96,7 +160,7 @@ export default function AssistantPage() {
       <div className="max-w-4xl mx-auto space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Sparkles className="h-4 w-4 text-emerald-400" />
+            <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             <span>Grounded in live SQLite data ({displayCurrency})</span>
           </div>
           {aiStatus && (
@@ -114,8 +178,8 @@ export default function AssistantPage() {
         <Card className="flex flex-col min-h-[520px]">
           <CardHeader className="pb-3 border-b border-border">
             <CardTitle className="text-sm flex items-center gap-2">
-              <Bot className="h-4 w-4 text-emerald-400" />
-              NordicLedger Local Advisor
+              <Bot className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Monolith Local Advisor
             </CardTitle>
           </CardHeader>
 
@@ -124,7 +188,7 @@ export default function AssistantPage() {
               {messages.length === 0 ? (
                 <div className="py-10 space-y-4 text-center">
                   <div className="text-sm text-muted-foreground">
-                    Ask anything about your Danish & Italian accounts, budgets, roundups, or cash flow.
+                    Ask anything about your accounts, budgets, roundups, or cash flow.
                   </div>
                   <div className="flex flex-wrap justify-center gap-2">
                     {SUGGESTIONS.map((s) => (
@@ -147,14 +211,14 @@ export default function AssistantPage() {
                     className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}
                   >
                     {m.role === "assistant" && (
-                      <div className="h-7 w-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0 mt-0.5">
+                      <div className="h-7 w-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
                         <Bot className="h-4 w-4" />
                       </div>
                     )}
                     <div
-                      className={`rounded-xl px-4 py-2.5 text-sm max-w-[82%] whitespace-pre-wrap leading-relaxed ${
+                      className={`rounded-xl px-4 py-2.5 text-sm max-w-[82%] whitespace-pre-wrap break-words leading-relaxed ${
                         m.role === "user"
-                          ? "bg-emerald-500 text-slate-950 font-medium"
+                          ? "bg-primary text-primary-foreground font-medium"
                           : "bg-muted border border-border text-foreground"
                       }`}
                     >
@@ -169,20 +233,20 @@ export default function AssistantPage() {
                 ))
               )}
 
-              {loading && (
-                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-2 max-w-[82%]">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-2 text-emerald-300 font-medium">
+              {loading && !streamingStarted && (
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3.5 max-w-[82%]">
+                  <div className="flex items-center justify-between gap-4 text-xs">
+                    <span className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-medium">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       Thinking with {aiStatus?.selectedModel || "local LLM"}...
                     </span>
                     <span className="font-mono text-muted-foreground tabular-nums">
-                      {Math.floor(elapsedSec / 2)}s
+                      {elapsedSec}s
                     </span>
                   </div>
-                  <Progress value={progress} className="h-1.5" />
                 </div>
               )}
+              <div ref={messagesEndRef} />
             </div>
 
             <form
@@ -195,17 +259,30 @@ export default function AssistantPage() {
               <Input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                aria-label="Ask your local AI financial advisor"
                 placeholder="Ask a question about your finances..."
                 disabled={loading}
               />
-              <Button
-                type="submit"
-                disabled={loading || !input.trim()}
-                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold gap-1.5"
-              >
-                <Send className="h-4 w-4" />
-                Ask
-              </Button>
+              {loading ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={stopStreaming}
+                  className="font-semibold gap-1.5"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  Stop
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  disabled={!input.trim()}
+                  className="font-semibold gap-1.5"
+                >
+                  <Send className="h-4 w-4" />
+                  Ask
+                </Button>
+              )}
             </form>
           </CardContent>
         </Card>

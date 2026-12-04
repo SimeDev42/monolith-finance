@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { db, categorizationRules, transactions } from "@/db";
+import { db, sqlite, categorizationRules, categories, transactions } from "@/db";
 import { eq, isNull } from "drizzle-orm";
-import { matchCategoryRule } from "@/lib/finance/categorizer";
+import { createLocalCategorizer } from "@/lib/intelligence/learner";
 
 const createRuleSchema = z.object({
   pattern: z.string().min(1),
@@ -23,6 +23,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid rule" }, { status: 400 });
   }
 
+  try {
+    new RegExp(parsed.data.pattern, "i");
+  } catch {
+    return NextResponse.json({ error: "Invalid regular expression pattern" }, { status: 400 });
+  }
+
+  const cat = await db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(eq(categories.id, parsed.data.categoryId))
+    .get();
+  if (!cat) {
+    return NextResponse.json({ error: "Category not found" }, { status: 404 });
+  }
+
   const [rule] = await db
     .insert(categorizationRules)
     .values({ ...parsed.data, isActive: true })
@@ -37,14 +52,22 @@ export async function PATCH() {
     db.select().from(transactions).where(isNull(transactions.categoryId)),
   ]);
 
-  let updatedCount = 0;
-  for (const tx of uncategorized) {
-    const matched = matchCategoryRule(tx.merchant, tx.description, rules);
-    if (matched) {
-      await db.update(transactions).set({ categoryId: matched }).where(eq(transactions.id, tx.id));
-      updatedCount++;
+  const localCategorizer = createLocalCategorizer(rules, [], []);
+
+  const updatedCount = sqlite.transaction(() => {
+    let count = 0;
+    for (const tx of uncategorized) {
+      const matched = localCategorizer.categorize(tx.merchant, tx.description);
+      if (matched?.source === "rule") {
+        db.update(transactions)
+          .set({ categoryId: matched.categoryId })
+          .where(eq(transactions.id, tx.id))
+          .run();
+        count++;
+      }
     }
-  }
+    return count;
+  })();
 
   return NextResponse.json({ updatedCount });
 }

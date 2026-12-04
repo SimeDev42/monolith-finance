@@ -14,10 +14,11 @@ import {
 import { ensureSeeded } from "@/db/seed";
 import { desc, eq } from "drizzle-orm";
 import { computeCashFlow, computeNetWorth } from "@/lib/finance/calculations";
-import { convertMinorUnits, type CurrencyCode } from "@/lib/finance/currency";
-import { getEurDkkRate } from "@/lib/finance/fx";
+import { convertMinorUnits, isCurrencyCode, type CurrencyCode } from "@/lib/finance/currency";
+import { getFxRates } from "@/lib/finance/fx";
 import { computeSpendingInsights } from "@/lib/intelligence/insights";
 import { getEffectiveMonth, shiftYearMonth } from "@/lib/finance/period";
+import { resolveAccountFlowRole } from "@/lib/finance/account-roles";
 
 export async function GET(request: NextRequest) {
   await ensureSeeded();
@@ -31,14 +32,14 @@ export async function GET(request: NextRequest) {
     .from(appSettings)
     .where(eq(appSettings.key, "display_currency"))
     .get();
-  const displayCurrency: CurrencyCode =
-    currencyParam === "EUR" || currencyParam === "DKK"
-      ? currencyParam
-      : prefRow?.value === "EUR"
-      ? "EUR"
-      : "DKK";
+  const displayCurrency: CurrencyCode = isCurrencyCode(currencyParam)
+    ? currencyParam
+    : isCurrencyCode(prefRow?.value)
+    ? prefRow.value
+    : "EUR";
 
-  const { rate: eurToDkkRate, updatedAt: fxUpdatedAt } = await getEurDkkRate();
+  const { rates: fxRates, updatedAt: fxUpdatedAt } = await getFxRates();
+  const eurToDkkRate = fxRates;
 
   const [
     allAccounts,
@@ -61,21 +62,39 @@ export async function GET(request: NextRequest) {
   ]);
 
   const catById = Object.fromEntries(allCategories.map((c) => [c.id, c]));
+  const excludedAccountIds = new Set(
+    allAccounts
+      .filter((a) => a.isHidden || resolveAccountFlowRole(a) === "excluded")
+      .map((a) => a.id)
+  );
+  const activeTransactions = allTransactions
+    .filter((t) => !excludedAccountIds.has(t.accountId))
+    .map((t) => ({
+      ...t,
+      isTransfer:
+        t.isTransfer ||
+        Boolean(
+          t.categoryId &&
+            (catById[t.categoryId]?.type === "transfer" ||
+              catById[t.categoryId]?.slug === "transfer")
+        ),
+    }));
+
   const netWorth = computeNetWorth(allAccounts, displayCurrency, eurToDkkRate);
 
-  const txEffectiveMonth = (t: (typeof allTransactions)[number]) =>
+  const txEffectiveMonth = (t: (typeof activeTransactions)[number]) =>
     getEffectiveMonth(t, t.categoryId ? catById[t.categoryId]?.slug : undefined);
 
   const periodTxs = isAllTime
-    ? allTransactions
-    : allTransactions.filter((t) => txEffectiveMonth(t) === monthParam);
+    ? activeTransactions
+    : activeTransactions.filter((t) => txEffectiveMonth(t) === monthParam);
 
   const cashFlow30d = computeCashFlow(periodTxs, displayCurrency, eurToDkkRate);
 
   // Month-over-Month comparison
   const prevMonth = isAllTime ? null : shiftYearMonth(monthParam, -1);
   const prevTxs = prevMonth
-    ? allTransactions.filter((t) => txEffectiveMonth(t) === prevMonth)
+    ? activeTransactions.filter((t) => txEffectiveMonth(t) === prevMonth)
     : [];
   const prevCashFlow = prevMonth
     ? computeCashFlow(prevTxs, displayCurrency, eurToDkkRate)
@@ -120,7 +139,7 @@ export async function GET(request: NextRequest) {
     : [shiftYearMonth(monthParam, -1), shiftYearMonth(monthParam, -2), shiftYearMonth(monthParam, -3)];
 
   const priorCatTotals = new Map<number, Map<string, number>>();
-  for (const tx of allTransactions) {
+  for (const tx of activeTransactions) {
     if (tx.isTransfer || tx.amount >= 0 || !tx.categoryId) continue;
     const ym = txEffectiveMonth(tx);
     if (!priorMonths.includes(ym)) continue;
@@ -163,7 +182,7 @@ export async function GET(request: NextRequest) {
     const ym = shiftYearMonth(isAllTime ? new Date().toISOString().slice(0, 7) : monthParam, -i);
     monthlyMap.set(ym, { month: ym, income: 0, expenses: 0 });
   }
-  for (const tx of allTransactions) {
+  for (const tx of activeTransactions) {
     if (tx.isTransfer) continue;
     const ym = txEffectiveMonth(tx);
     const bucket = monthlyMap.get(ym);
@@ -175,7 +194,7 @@ export async function GET(request: NextRequest) {
 
   // Budget progress (for selected month, or current month if all-time)
   const budgetMonth = isAllTime ? new Date().toISOString().slice(0, 7) : monthParam;
-  const budgetTxs = allTransactions.filter((t) => txEffectiveMonth(t) === budgetMonth);
+  const budgetTxs = activeTransactions.filter((t) => txEffectiveMonth(t) === budgetMonth);
   const budgetProgress = allBudgets.map((b) => {
     const spent = budgetTxs
       .filter((t) => !t.isTransfer && t.amount < 0 && t.categoryId === b.categoryId)
@@ -206,7 +225,7 @@ export async function GET(request: NextRequest) {
     }));
 
   const insights = computeSpendingInsights({
-    transactions: allTransactions,
+    transactions: activeTransactions,
     accounts: allAccounts,
     categories: allCategories,
     budgets: allBudgets,
@@ -221,7 +240,8 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     selectedMonth: monthParam,
     displayCurrency,
-    eurToDkkRate,
+    eurToDkkRate: fxRates.DKK,
+    fxRates,
     fxUpdatedAt,
     netWorth,
     cashFlow30d,

@@ -10,12 +10,32 @@ function ensureDbDirectory(filePath: string) {
   if (filePath === ":memory:") return;
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } else {
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      // Ignore chmod errors on unsupported filesystems
+    }
+  }
+}
+
+function safeAddColumn(sqlite: Database.Database, table: string, column: string, definition: string) {
+  const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (cols.some((c) => c.name === column)) return;
+  try {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (!msg.includes("duplicate column name")) {
+      throw err;
+    }
   }
 }
 
 function bootstrapSchema(sqlite: Database.Database) {
   sqlite.exec(`
+    PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
 
@@ -40,6 +60,7 @@ function bootstrapSchema(sqlite: Database.Database) {
       institution TEXT NOT NULL DEFAULT 'Manual',
       country TEXT NOT NULL DEFAULT 'DK',
       type TEXT NOT NULL,
+      flow_role TEXT,
       currency TEXT NOT NULL DEFAULT 'DKK',
       balance INTEGER NOT NULL DEFAULT 0,
       available_balance INTEGER,
@@ -177,13 +198,84 @@ function bootstrapSchema(sqlite: Database.Database) {
       status TEXT NOT NULL DEFAULT 'pending',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      doc_type TEXT NOT NULL DEFAULT 'other',
+      period_month TEXT,
+      original_filename TEXT NOT NULL DEFAULT '',
+      extracted_text TEXT NOT NULL,
+      deterministic_text TEXT NOT NULL DEFAULT '',
+      redacted_markdown TEXT NOT NULL DEFAULT '',
+      structured_data TEXT NOT NULL DEFAULT '{}',
+      redaction_log TEXT NOT NULL DEFAULT '[]',
+      approved_markdown TEXT,
+      approved_structured_data TEXT,
+      approved_hash TEXT,
+      approved_at TEXT,
+      status TEXT NOT NULL DEFAULT 'extracted',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS document_analyses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_ids TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'gemini',
+      model TEXT NOT NULL,
+      included_ledger_context INTEGER NOT NULL DEFAULT 0,
+      payload_sent TEXT NOT NULL,
+      summary_markdown TEXT NOT NULL,
+      extracted_facts TEXT NOT NULL DEFAULT '[]',
+      suggestions TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS financial_actions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      analysis_id INTEGER NOT NULL REFERENCES document_analyses(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'general',
+      priority TEXT NOT NULL DEFAULT 'medium',
+      estimated_impact_minor INTEGER,
+      currency TEXT NOT NULL DEFAULT 'DKK',
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TEXT NOT NULL,
+      completed_at TEXT
+    );
   `);
 
-  // Migration-safe column check for existing SQLite databases
-  const txCols = sqlite.prepare("PRAGMA table_info(transactions)").all() as { name: string }[];
-  if (!txCols.some((c) => c.name === "budget_month")) {
-    sqlite.exec("ALTER TABLE transactions ADD COLUMN budget_month TEXT;");
-  }
+  // Migration-safe, worker-concurrency-safe column checks for existing SQLite databases
+  safeAddColumn(sqlite, "accounts", "flow_role", "TEXT");
+  safeAddColumn(sqlite, "transactions", "budget_month", "TEXT");
+  safeAddColumn(sqlite, "documents", "deterministic_text", "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(sqlite, "documents", "structured_data", "TEXT NOT NULL DEFAULT '{}'");
+  safeAddColumn(sqlite, "documents", "approved_structured_data", "TEXT");
+
+  // Hot query & foreign-key indexes (created after safeAddColumn guarantees columns exist)
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS acc_connection_idx ON accounts(connection_id);
+    CREATE INDEX IF NOT EXISTS tx_booking_date_idx ON transactions(booking_date);
+    CREATE INDEX IF NOT EXISTS tx_category_idx ON transactions(category_id);
+    CREATE INDEX IF NOT EXISTS tx_budget_month_idx ON transactions(budget_month);
+    CREATE INDEX IF NOT EXISTS tx_transfer_date_idx ON transactions(is_transfer, booking_date);
+    CREATE INDEX IF NOT EXISTS rule_category_idx ON categorization_rules(category_id);
+    CREATE INDEX IF NOT EXISTS rec_account_idx ON recurring_items(account_id);
+    CREATE INDEX IF NOT EXISTS rec_category_idx ON recurring_items(category_id);
+    CREATE INDEX IF NOT EXISTS holding_account_idx ON holdings(account_id);
+    CREATE INDEX IF NOT EXISTS goal_account_idx ON goals(linked_account_id);
+    CREATE INDEX IF NOT EXISTS doc_status_period_idx ON documents(status, period_month);
+    CREATE INDEX IF NOT EXISTS action_analysis_idx ON financial_actions(analysis_id);
+  `);
+
+  sqlite.exec(`
+    UPDATE transactions
+    SET is_transfer = 1
+    WHERE is_transfer = 0
+      AND category_id IN (SELECT id FROM categories WHERE type = 'transfer' OR slug = 'transfer');
+  `);
 }
 
 const globalForDb = globalThis as unknown as {
@@ -191,10 +283,30 @@ const globalForDb = globalThis as unknown as {
   db?: ReturnType<typeof drizzle<typeof schema>>;
 };
 
+function hardenFilePermissions(filePath: string) {
+  if (filePath === ":memory:") return;
+  try {
+    const candidates = [
+      filePath,
+      `${filePath}-wal`,
+      `${filePath}-shm`,
+      path.join(path.dirname(filePath), ".auth-secret"),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        fs.chmodSync(candidate, 0o600);
+      }
+    }
+  } catch {
+    // Ignore chmod errors on filesystems that do not support POSIX permissions
+  }
+}
+
 function createDb() {
   ensureDbDirectory(dbPath);
   const sqlite = new Database(dbPath);
   bootstrapSchema(sqlite);
+  hardenFilePermissions(dbPath);
   return { sqlite, db: drizzle(sqlite, { schema }) };
 }
 

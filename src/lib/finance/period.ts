@@ -1,3 +1,5 @@
+import { convertMinorUnits, DEFAULT_FX_RATES, type CurrencyCode } from "./currency";
+
 /**
  * Shifts a YYYY-MM string by `delta` months.
  */
@@ -13,12 +15,13 @@ export function shiftYearMonth(ym: string, delta: number): string {
 /**
  * Computes the effective budget/flow month (YYYY-MM) for a transaction.
  * - Explicit `budgetMonth` override always wins.
- * - Danish salary & SU paid on days 25..31 are automatically attributed to the incoming month (M + 1).
+ * - Salary & benefit payouts received on days 25..31 are automatically attributed to the incoming month (M + 1).
  */
 export function getEffectiveMonth(
   tx: {
     bookingDate: string;
     amount: number;
+    currency?: CurrencyCode;
     isTransfer: boolean;
     budgetMonth?: string | null;
     merchant?: string;
@@ -39,8 +42,11 @@ export function getEffectiveMonth(
       categorySlug === "salary" ||
       categorySlug === "su-grants" ||
       /\b(su|løn|salary|payroll|udbetaling danmark|stipendium)\b/i.test(text);
+    const largeIncomeThresholdMinor = tx.currency
+      ? convertMinorUnits(13500, "EUR", tx.currency, DEFAULT_FX_RATES)
+      : 100000;
 
-    if (isPaydayIncome || tx.amount >= 100000) {
+    if (isPaydayIncome || tx.amount >= largeIncomeThresholdMinor) {
       return shiftYearMonth(ym, 1);
     }
   }

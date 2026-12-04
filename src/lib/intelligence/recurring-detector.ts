@@ -27,8 +27,13 @@ export interface TxForRecurring {
 }
 
 function addDays(isoDate: string, days: number): string {
-  const d = new Date(isoDate);
-  d.setDate(d.getDate() + days);
+  const [yStr, mStr, dStr] = isoDate.slice(0, 10).split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const day = Number(dStr);
+  if (!y || !m || !day) return isoDate;
+  const d = new Date(Date.UTC(y, m - 1, day));
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
@@ -89,6 +94,16 @@ export function detectRecurringPatterns(
       stepDays = 365;
     }
     if (!cadence) continue;
+
+    // Reject irregular spending spikes for expenses (subscriptions have stable amounts)
+    const absAmounts = sorted.map((t) => Math.abs(t.amount)).filter((v) => v > 0);
+    if (sorted[0].amount < 0 && absAmounts.length >= 3) {
+      const minAmt = Math.min(...absAmounts);
+      const maxAmt = Math.max(...absAmounts);
+      if (minAmt > 0 && maxAmt / minAmt > 2.5) {
+        continue;
+      }
+    }
 
     const latest = sorted[sorted.length - 1];
     const prevAmounts = sorted.slice(0, -1).map((t) => Math.abs(t.amount));

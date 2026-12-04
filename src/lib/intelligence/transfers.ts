@@ -1,4 +1,9 @@
-import { convertMinorUnits, DEFAULT_EUR_DKK_RATE, type CurrencyCode } from "@/lib/finance/currency";
+import {
+  convertMinorUnits,
+  DEFAULT_FX_RATES,
+  type CurrencyCode,
+  type FxRatesMap,
+} from "@/lib/finance/currency";
 
 export interface TransferAccountLike {
   id: number;
@@ -30,7 +35,7 @@ export function isRevolutRoundup(
   account?: TransferAccountLike
 ): boolean {
   const absAmt = Math.abs(tx.amount);
-  const maxMinor = tx.currency === "EUR" ? 1000 : 7500; // <= 10 EUR or <= 75 DKK
+  const maxMinor = convertMinorUnits(1000, "EUR", tx.currency, DEFAULT_FX_RATES);
   if (absAmt === 0 || absAmt > maxMinor) return false;
 
   const text = `${tx.merchant} ${tx.description}`;
@@ -50,12 +55,12 @@ export interface TransferPair {
 }
 
 /**
- * Finds pairs of opposite-sign transactions across different accounts within +/- 3 days
- * (supporting both same-currency and EUR <-> DKK FX transfers within +/- 2.5% tolerance).
+ * Finds pairs of opposite-sign transactions across different accounts within +/- 5 days
+ * (supporting both same-currency and multi-currency FX transfers within +/- 2.5% tolerance).
  */
 export function findTransferPairs(
   txs: (TransferTxLike & { id: number })[],
-  eurToDkkRate: number = DEFAULT_EUR_DKK_RATE
+  rateOrTable: number | FxRatesMap = DEFAULT_FX_RATES
 ): TransferPair[] {
   const matched = new Set<number>();
   const pairs: TransferPair[] = [];
@@ -66,7 +71,9 @@ export function findTransferPairs(
     if (matched.has(a.id) || a.amount === 0) continue;
 
     const aTime = new Date(a.bookingDate).getTime();
-    const aEur = convertMinorUnits(a.amount, a.currency, "EUR", eurToDkkRate);
+    const aEur = convertMinorUnits(a.amount, a.currency, "EUR", rateOrTable);
+
+    let bestCandidate: { idx: number; id: number; amount: number; diffRatio: number; dayDiff: number } | null = null;
 
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j];
@@ -74,27 +81,41 @@ export function findTransferPairs(
 
       const bTime = new Date(b.bookingDate).getTime();
       const dayDiff = Math.abs(bTime - aTime) / (1000 * 60 * 60 * 24);
-      if (dayDiff > 3) break;
+      if (dayDiff > 5) break;
 
       if ((a.amount > 0 && b.amount > 0) || (a.amount < 0 && b.amount < 0)) continue;
 
-      const bEur = convertMinorUnits(b.amount, b.currency, "EUR", eurToDkkRate);
+      const bEur = convertMinorUnits(b.amount, b.currency, "EUR", rateOrTable);
       const absA = Math.abs(aEur);
       const absB = Math.abs(bEur);
       if (absA === 0 || absB === 0) continue;
 
-      const diffRatio = Math.abs(absA - absB) / Math.max(absA, absB);
-      const tolerance = a.currency === b.currency ? 0.005 : 0.025;
+      const diffRatio =
+        a.currency === b.currency
+          ? a.amount === -b.amount
+            ? 0
+            : Math.abs(Math.abs(a.amount) - Math.abs(b.amount)) / Math.max(Math.abs(a.amount), Math.abs(b.amount))
+          : Math.abs(absA - absB) / Math.max(absA, absB);
+      const tolerance = a.currency === b.currency ? 0 : 0.025;
       if (diffRatio <= tolerance) {
-        matched.add(a.id);
-        matched.add(b.id);
-        pairs.push({
-          outTxId: a.amount < 0 ? a.id : b.id,
-          inTxId: a.amount > 0 ? a.id : b.id,
-          pairIndex: pairs.length + 1,
-        });
-        break;
+        if (
+          !bestCandidate ||
+          diffRatio < bestCandidate.diffRatio ||
+          (diffRatio === bestCandidate.diffRatio && dayDiff < bestCandidate.dayDiff)
+        ) {
+          bestCandidate = { idx: j, id: b.id, amount: b.amount, diffRatio, dayDiff };
+        }
       }
+    }
+
+    if (bestCandidate) {
+      matched.add(a.id);
+      matched.add(bestCandidate.id);
+      pairs.push({
+        outTxId: a.amount < 0 ? a.id : bestCandidate.id,
+        inTxId: a.amount > 0 ? a.id : bestCandidate.id,
+        pairIndex: pairs.length + 1,
+      });
     }
   }
 
@@ -103,10 +124,10 @@ export function findTransferPairs(
 
 export function findTransferPairIds(
   txs: (TransferTxLike & { id: number })[],
-  eurToDkkRate: number = DEFAULT_EUR_DKK_RATE
+  rateOrTable: number | FxRatesMap = DEFAULT_FX_RATES
 ): Set<number> {
   const ids = new Set<number>();
-  for (const p of findTransferPairs(txs, eurToDkkRate)) {
+  for (const p of findTransferPairs(txs, rateOrTable)) {
     ids.add(p.outTxId);
     ids.add(p.inTxId);
   }

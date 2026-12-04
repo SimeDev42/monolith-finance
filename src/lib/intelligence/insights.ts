@@ -1,4 +1,10 @@
-import { convertMinorUnits, formatMoney, type CurrencyCode } from "@/lib/finance/currency";
+import {
+  convertMinorUnits,
+  formatMoney,
+  type CurrencyCode,
+  type FxRatesMap,
+} from "@/lib/finance/currency";
+import { shiftYearMonth } from "@/lib/finance/period";
 import { isRevolutRoundup, type TransferAccountLike } from "./transfers";
 
 export interface InsightItem {
@@ -39,7 +45,7 @@ export function computeSpendingInsights(params: {
   categories: InsightCategoryLike[];
   budgets: InsightBudgetLike[];
   displayCurrency: CurrencyCode;
-  eurToDkkRate: number;
+  eurToDkkRate: number | FxRatesMap;
 }): {
   roundupsMonthMinor: number;
   insights: InsightItem[];
@@ -52,11 +58,17 @@ export function computeSpendingInsights(params: {
 
   const now = new Date();
   const currentYm = now.toISOString().slice(0, 7);
-  const dayOfMonth = now.getDate();
+  const dayOfMonth = now.getUTCDate();
+  const paceThresholdMinor = convertMinorUnits(1500, "EUR", displayCurrency, eurToDkkRate);
+  const anomalyThresholdMinor = convertMinorUnits(3500, "EUR", displayCurrency, eurToDkkRate);
+  const budgetStepMinor = Math.max(
+    100,
+    convertMinorUnits(1500, "EUR", displayCurrency, eurToDkkRate)
+  );
 
   const insights: InsightItem[] = [];
 
-  // 1. Revolut Roundups / Cushion Fund Savings this month
+  // 1. Spare-Change Roundups / Cushion Fund Savings this month
   let roundupsMonthMinor = 0;
   for (const tx of transactions) {
     if (!tx.bookingDate.startsWith(currentYm)) continue;
@@ -70,7 +82,7 @@ export function computeSpendingInsights(params: {
       id: "roundups-month",
       kind: "roundup",
       severity: "positive",
-      title: "Revolut Roundups Saved",
+      title: "Spare-Change Roundups Saved",
       detail: `You've auto-saved ${formatMoney(roundupsMonthMinor, displayCurrency)} into your cushion fund this month.`,
     });
   }
@@ -83,15 +95,14 @@ export function computeSpendingInsights(params: {
       kind: "uncategorized",
       severity: "info",
       title: `${uncategorizedCount} Uncategorized Transaction${uncategorizedCount > 1 ? "s" : ""}`,
-      detail: "Categorizing them teaches NordicLedger your habits for future syncs.",
+      detail: "Categorizing them teaches Monolith your habits for future syncs.",
     });
   }
 
   // 3. Category pace comparison (current month up to today vs. prior 3 months same day-of-month)
   const priorMonths: string[] = [];
   for (let i = 1; i <= 3; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    priorMonths.push(d.toISOString().slice(0, 7));
+    priorMonths.push(shiftYearMonth(currentYm, -i));
   }
 
   const currentSpendByCat = new Map<number, number>();
@@ -122,7 +133,7 @@ export function computeSpendingInsights(params: {
     const mMap = priorSpendByCatMonth.get(catId);
     if (!mMap || mMap.size === 0) continue;
     const avgPace = Array.from(mMap.values()).reduce((a, b) => a + b, 0) / mMap.size;
-    if (avgPace > 10000 && curAmt > avgPace * 1.25) {
+    if (avgPace > paceThresholdMinor && curAmt > avgPace * 1.25) {
       const pct = Math.round(((curAmt - avgPace) / avgPace) * 100);
       const catName = catById.get(catId)?.name || "Category";
       insights.push({
@@ -152,7 +163,7 @@ export function computeSpendingInsights(params: {
     if (arr.length < 4) continue;
     const avg = arr.reduce((a, b) => a + b, 0) / arr.length;
     const amt = Math.abs(convertMinorUnits(tx.amount, tx.currency, displayCurrency, eurToDkkRate));
-    if (amt > avg * 2.5 && amt > 25000) {
+    if (amt > avg * 2.5 && amt > anomalyThresholdMinor) {
       insights.push({
         id: `anomaly-${tx.id}`,
         kind: "anomaly",
@@ -172,7 +183,7 @@ export function computeSpendingInsights(params: {
     if (!cat || cat.type !== "expense") continue;
     const vals = Array.from(mMap.values()).sort((a, b) => a - b);
     const median = vals[Math.floor(vals.length / 2)];
-    const rounded = Math.ceil(median / 10000) * 10000;
+    const rounded = Math.ceil(median / budgetStepMinor) * budgetStepMinor;
     if (rounded > 0) {
       budgetSuggestions.push({
         categoryId: catId,

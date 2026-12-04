@@ -1,4 +1,9 @@
-import { convertMinorUnits, type CurrencyCode, DEFAULT_EUR_DKK_RATE } from "./currency";
+import {
+  convertMinorUnits,
+  DEFAULT_FX_RATES,
+  type CurrencyCode,
+  type FxRatesMap,
+} from "./currency";
 
 export interface AccountLike {
   type: "checking" | "savings" | "credit" | "investment" | "loan" | "cash";
@@ -20,14 +25,14 @@ export interface TransactionLike {
 export function computeNetWorth(
   accounts: AccountLike[],
   displayCurrency: CurrencyCode,
-  eurToDkkRate: number = DEFAULT_EUR_DKK_RATE
+  rateOrTable: number | FxRatesMap = DEFAULT_FX_RATES
 ) {
   let assets = 0;
   let liabilities = 0;
 
   for (const acc of accounts) {
     if (acc.isHidden) continue;
-    const converted = convertMinorUnits(acc.balance, acc.currency, displayCurrency, eurToDkkRate);
+    const converted = convertMinorUnits(acc.balance, acc.currency, displayCurrency, rateOrTable);
     if (acc.type === "credit" || acc.type === "loan") {
       liabilities += Math.abs(converted);
     } else if (converted >= 0) {
@@ -47,14 +52,14 @@ export function computeNetWorth(
 export function computeCashFlow(
   transactions: TransactionLike[],
   displayCurrency: CurrencyCode,
-  eurToDkkRate: number = DEFAULT_EUR_DKK_RATE
+  rateOrTable: number | FxRatesMap = DEFAULT_FX_RATES
 ) {
   let income = 0;
   let expenses = 0;
 
   for (const tx of transactions) {
     if (tx.isTransfer) continue;
-    const converted = convertMinorUnits(tx.amount, tx.currency, displayCurrency, eurToDkkRate);
+    const converted = convertMinorUnits(tx.amount, tx.currency, displayCurrency, rateOrTable);
     if (converted >= 0) {
       income += converted;
     } else {
@@ -86,6 +91,7 @@ export interface PayoffSimulationResult {
   monthsToPayoff: number;
   totalInterestPaidMinor: number;
   payoffOrder: string[];
+  capped: boolean;
 }
 
 /**
@@ -96,19 +102,29 @@ export function simulateDebtPayoff(
   monthlyBudgetMinor: number,
   strategy: "avalanche" | "snowball",
   displayCurrency: CurrencyCode,
-  eurToDkkRate: number = DEFAULT_EUR_DKK_RATE
+  rateOrTable: number | FxRatesMap = DEFAULT_FX_RATES
 ): PayoffSimulationResult {
   const active = debts
     .map((d) => ({
       id: d.id,
       name: d.name,
-      balance: Math.abs(convertMinorUnits(d.balanceMinor, d.currency, displayCurrency, eurToDkkRate)),
+      balance: Math.abs(convertMinorUnits(d.balanceMinor, d.currency, displayCurrency, rateOrTable)),
       apr: (d.aprBps || 0) / 10000,
     }))
     .filter((d) => d.balance > 0);
 
-  if (active.length === 0 || monthlyBudgetMinor <= 0) {
-    return { strategy, monthsToPayoff: 0, totalInterestPaidMinor: 0, payoffOrder: [] };
+  if (
+    active.length === 0 ||
+    !Number.isFinite(monthlyBudgetMinor) ||
+    monthlyBudgetMinor <= 0
+  ) {
+    return {
+      strategy,
+      monthsToPayoff: 0,
+      totalInterestPaidMinor: 0,
+      payoffOrder: [],
+      capped: false,
+    };
   }
 
   const ordered = [...active].sort((a, b) =>
@@ -118,6 +134,7 @@ export function simulateDebtPayoff(
   let months = 0;
   let totalInterest = 0;
   const payoffOrder: string[] = [];
+  const paidIds = new Set<number>();
   const maxMonths = 360; // 30 years cap
 
   while (ordered.some((d) => d.balance > 0) && months < maxMonths) {
@@ -138,16 +155,20 @@ export function simulateDebtPayoff(
       const payment = Math.min(debt.balance, remainingBudget);
       debt.balance -= payment;
       remainingBudget -= payment;
-      if (debt.balance === 0 && !payoffOrder.includes(debt.name)) {
+      if (debt.balance === 0 && !paidIds.has(debt.id)) {
+        paidIds.add(debt.id);
         payoffOrder.push(debt.name);
       }
     }
   }
+
+  const hasRemainingBalance = ordered.some((d) => d.balance > 0);
 
   return {
     strategy,
     monthsToPayoff: months,
     totalInterestPaidMinor: totalInterest,
     payoffOrder,
+    capped: months >= maxMonths && hasRemainingBalance,
   };
 }

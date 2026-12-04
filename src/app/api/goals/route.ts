@@ -3,14 +3,14 @@ import { z } from "zod";
 import { db, goals, accounts } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { eq } from "drizzle-orm";
-import { toMinorUnits } from "@/lib/finance/currency";
+import { SUPPORTED_CURRENCIES, toMinorUnits } from "@/lib/finance/currency";
 
 const createGoalSchema = z.object({
   name: z.string().min(1),
   type: z.enum(["savings", "debt_payoff"]).default("savings"),
   targetMajor: z.union([z.number(), z.string()]),
   currentMajor: z.union([z.number(), z.string()]).default(0),
-  currency: z.enum(["EUR", "DKK"]).default("DKK"),
+  currency: z.enum(SUPPORTED_CURRENCIES).default("EUR"),
   targetDate: z.string().nullable().optional(),
   linkedAccountId: z.number().nullable().optional(),
 });
@@ -47,15 +47,30 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ goal: created }, { status: 201 });
 }
 
+const patchGoalSchema = z.object({
+  id: z.number(),
+  currentMajor: z.union([z.number(), z.string()]),
+});
+
 export async function PATCH(request: NextRequest) {
   const body = await request.json().catch(() => null);
-  if (!body?.id) return NextResponse.json({ error: "Missing id" }, { status: 400 });
+  const parsed = patchGoalSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid goal update" },
+      { status: 400 }
+    );
+  }
 
   const [updated] = await db
     .update(goals)
-    .set({ currentAmount: Math.max(0, toMinorUnits(body.currentMajor)) })
-    .where(eq(goals.id, Number(body.id)))
+    .set({ currentAmount: Math.max(0, toMinorUnits(parsed.data.currentMajor)) })
+    .where(eq(goals.id, parsed.data.id))
     .returning();
+
+  if (!updated) {
+    return NextResponse.json({ error: "Goal not found" }, { status: 404 });
+  }
 
   return NextResponse.json({ goal: updated });
 }

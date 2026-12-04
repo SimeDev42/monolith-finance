@@ -3,9 +3,11 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Plus, Check, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -32,6 +34,7 @@ export default function CategoriesPage() {
   const [newGroup, setNewGroup] = useState<CategoryRow["budgetGroup"]>("wants");
   const [newColor, setNewColor] = useState("#10b981");
   const [savedId, setSavedId] = useState<number | null>(null);
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<CategoryRow | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/categories");
@@ -42,7 +45,13 @@ export default function CategoriesPage() {
   }, []);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   async function handleCreate(e: React.FormEvent) {
@@ -88,9 +97,6 @@ export default function CategoriesPage() {
     load();
   }
 
-  const selectCls =
-    "h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
   return (
     <AppShell
       title="Categories"
@@ -120,27 +126,27 @@ export default function CategoriesPage() {
                 placeholder="Category name (e.g. Textbooks, Gym, Freelance)"
                 className="flex-1 min-w-[200px]"
               />
-              <select
+              <NativeSelect
                 value={newType}
                 onChange={(e) => setNewType(e.target.value as CategoryRow["type"])}
-                className={selectCls}
+                className="w-auto"
               >
                 <option value="expense">Expense</option>
                 <option value="income">Income</option>
                 <option value="transfer">Transfer</option>
-              </select>
-              <select
+              </NativeSelect>
+              <NativeSelect
                 value={newGroup}
                 onChange={(e) => setNewGroup(e.target.value as CategoryRow["budgetGroup"])}
-                className={selectCls}
+                className="w-auto"
               >
                 <option value="needs">Needs (50%)</option>
                 <option value="wants">Wants (30%)</option>
                 <option value="savings">Savings (20%)</option>
-              </select>
+              </NativeSelect>
               <Button
                 type="submit"
-                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold gap-1.5"
+                className="font-semibold gap-1.5"
               >
                 <Plus className="h-4 w-4" />
                 Add Category
@@ -162,7 +168,14 @@ export default function CategoriesPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {categories.map((cat) => (
+              {categories.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-10 text-center text-xs text-muted-foreground">
+                    No categories yet. Add your first income or expense category above.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                categories.map((cat) => (
                 <TableRow key={cat.id}>
                   <TableCell>
                     <input
@@ -188,7 +201,7 @@ export default function CategoriesPage() {
                     />
                   </TableCell>
                   <TableCell>
-                    <select
+                    <NativeSelect
                       value={cat.type}
                       onChange={(e) =>
                         setCategories((prev) =>
@@ -197,15 +210,15 @@ export default function CategoriesPage() {
                           )
                         )
                       }
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                      className="h-8 w-auto px-2 text-xs"
                     >
                       <option value="expense">Expense</option>
                       <option value="income">Income</option>
                       <option value="transfer">Transfer</option>
-                    </select>
+                    </NativeSelect>
                   </TableCell>
                   <TableCell>
-                    <select
+                    <NativeSelect
                       value={cat.budgetGroup}
                       onChange={(e) =>
                         setCategories((prev) =>
@@ -216,12 +229,12 @@ export default function CategoriesPage() {
                           )
                         )
                       }
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                      className="h-8 w-auto px-2 text-xs"
                     >
                       <option value="needs">Needs</option>
                       <option value="wants">Wants</option>
                       <option value="savings">Savings</option>
-                    </select>
+                    </NativeSelect>
                   </TableCell>
                   <TableCell>
                     <Badge variant="outline" className="font-mono text-[11px]">
@@ -234,7 +247,7 @@ export default function CategoriesPage() {
                         size="sm"
                         variant="secondary"
                         onClick={() => handleSave(cat)}
-                        className="h-8 gap-1 text-xs text-emerald-400"
+                        className="h-8 gap-1 text-xs text-emerald-600 dark:text-emerald-400"
                       >
                         <Check className="h-3.5 w-3.5" />
                         {savedId === cat.id ? "Saved" : "Save"}
@@ -242,20 +255,39 @@ export default function CategoriesPage() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        onClick={() => handleDelete(cat.id)}
-                        className="h-8 w-8 text-muted-foreground hover:text-rose-400"
+                        onClick={() => setConfirmDeleteCat(cat)}
+                        className="h-8 w-8 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                         title="Delete category"
+                        aria-label={`Delete category ${cat.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+                ))
+              )}
             </TableBody>
           </Table>
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteCat !== null}
+        onOpenChange={(open) => !open && setConfirmDeleteCat(null)}
+        title="Delete Category?"
+        description={
+          confirmDeleteCat
+            ? `Delete category "${confirmDeleteCat.name}"? Existing transactions in this category will become uncategorized.`
+            : ""
+        }
+        confirmLabel="Delete Category"
+        onConfirm={async () => {
+          if (confirmDeleteCat) {
+            await handleDelete(confirmDeleteCat.id);
+          }
+        }}
+      />
     </AppShell>
   );
 }

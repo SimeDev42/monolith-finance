@@ -1,0 +1,4 @@
+# Optional Python dependencies for layout-aware PDF and scanned image OCR in Document Vault.
+# Note: Text-based PDFs and pasted text work out of the box via poppler `pdftotext` without Python.
+pymupdf>=1.24.0
+liteparse>=0.1.0

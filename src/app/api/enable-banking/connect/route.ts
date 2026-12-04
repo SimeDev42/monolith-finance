@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { getEnableBankingConfig, signOAuthState } from "@/lib/enable-banking/auth";
+import { getEnableBankingConfig, getRequestOrigin, signOAuthState } from "@/lib/enable-banking/auth";
 import { startBankAuth } from "@/lib/enable-banking/client";
 
 const connectSchema = z.object({
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
 
   const redirectUrl =
     process.env.ENABLE_BANKING_REDIRECT_URL?.trim() ||
-    `${request.nextUrl.origin}/api/enable-banking/callback`;
+    `${getRequestOrigin(request)}/api/enable-banking/callback`;
 
   const state = await signOAuthState(parsed.data);
 

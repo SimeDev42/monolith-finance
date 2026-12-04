@@ -3,9 +3,14 @@ import { z } from "zod";
 import { db, holdings, accounts } from "@/db";
 import { ensureSeeded } from "@/db/seed";
 import { eq } from "drizzle-orm";
-import { toMinorUnits, type CurrencyCode } from "@/lib/finance/currency";
+import {
+  isCurrencyCode,
+  SUPPORTED_CURRENCIES,
+  toMinorUnits,
+  type CurrencyCode,
+} from "@/lib/finance/currency";
 import { simulateDebtPayoff } from "@/lib/finance/calculations";
-import { getEurDkkRate } from "@/lib/finance/fx";
+import { getFxRates } from "@/lib/finance/fx";
 
 const createHoldingSchema = z.object({
   accountId: z.number(),
@@ -15,15 +20,17 @@ const createHoldingSchema = z.object({
   quantity: z.number().positive(),
   costBasisMajor: z.union([z.number(), z.string()]),
   currentPriceMajor: z.union([z.number(), z.string()]),
-  currency: z.enum(["EUR", "DKK"]).default("EUR"),
+  currency: z.enum(SUPPORTED_CURRENCIES).default("EUR"),
 });
 
 export async function GET(request: NextRequest) {
   await ensureSeeded();
-  const displayCurrency: CurrencyCode =
-    request.nextUrl.searchParams.get("currency") === "EUR" ? "EUR" : "DKK";
-  const debtBudgetMajor = Number(request.nextUrl.searchParams.get("debtBudget") || "2500");
-  const { rate } = await getEurDkkRate();
+  const rawCurrency = request.nextUrl.searchParams.get("currency");
+  const displayCurrency: CurrencyCode = isCurrencyCode(rawCurrency) ? rawCurrency : "EUR";
+  const parsedBudget = Number(request.nextUrl.searchParams.get("debtBudget") || "2500");
+  const debtBudgetMajor =
+    Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : 2500;
+  const { rates } = await getFxRates();
 
   const [allHoldings, allAccounts] = await Promise.all([
     db.select().from(holdings),
@@ -43,8 +50,8 @@ export async function GET(request: NextRequest) {
   }));
 
   const monthlyBudgetMinor = Math.max(100, Math.round(debtBudgetMajor * 100));
-  const avalanche = simulateDebtPayoff(debtInputs, monthlyBudgetMinor, "avalanche", displayCurrency, rate);
-  const snowball = simulateDebtPayoff(debtInputs, monthlyBudgetMinor, "snowball", displayCurrency, rate);
+  const avalanche = simulateDebtPayoff(debtInputs, monthlyBudgetMinor, "avalanche", displayCurrency, rates);
+  const snowball = simulateDebtPayoff(debtInputs, monthlyBudgetMinor, "snowball", displayCurrency, rates);
 
   return NextResponse.json({
     holdings: allHoldings,
@@ -59,6 +66,15 @@ export async function POST(request: NextRequest) {
   const parsed = createHoldingSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid holding" }, { status: 400 });
+  }
+
+  const acc = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(eq(accounts.id, parsed.data.accountId))
+    .get();
+  if (!acc) {
+    return NextResponse.json({ error: "Investment account not found" }, { status: 404 });
   }
 
   const [created] = await db

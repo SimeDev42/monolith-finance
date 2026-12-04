@@ -1,13 +1,16 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Landmark, Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCurrency } from "@/components/CurrencyContext";
-import type { CurrencyCode } from "@/lib/finance/currency";
+import { SUPPORTED_CURRENCIES, type CurrencyCode } from "@/lib/finance/currency";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -42,6 +45,7 @@ export default function WealthPage() {
   const [holdings, setHoldings] = useState<HoldingRow[]>([]);
   const [invAccounts, setInvAccounts] = useState<{ id: number; name: string }[]>([]);
   const [debtBudget, setDebtBudget] = useState("2500");
+  const [debouncedDebtBudget, setDebouncedDebtBudget] = useState("2500");
   const [payoff, setPayoff] = useState<{ avalanche: PayoffResult; snowball: PayoffResult } | null>(null);
 
   const [accountId, setAccountId] = useState<number>(0);
@@ -52,20 +56,34 @@ export default function WealthPage() {
   const [costBasisMajor, setCostBasisMajor] = useState("");
   const [currentPriceMajor, setCurrentPriceMajor] = useState("");
   const [currency, setCurrency] = useState<CurrencyCode>("EUR");
+  const [confirmDeleteHolding, setConfirmDeleteHolding] = useState<HoldingRow | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedDebtBudget(debtBudget), 350);
+    return () => clearTimeout(t);
+  }, [debtBudget]);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/wealth?currency=${displayCurrency}&debtBudget=${debtBudget}`);
+    const res = await fetch(
+      `/api/wealth?currency=${displayCurrency}&debtBudget=${encodeURIComponent(debouncedDebtBudget)}`
+    );
     if (res.ok) {
       const data = await res.json();
       setHoldings(data.holdings);
       setInvAccounts(data.investmentAccounts);
       setPayoff(data.payoffComparison);
-      if (!accountId && data.investmentAccounts[0]) setAccountId(data.investmentAccounts[0].id);
+      setAccountId((prev) => prev || data.investmentAccounts[0]?.id || 0);
     }
-  }, [displayCurrency, debtBudget, accountId]);
+  }, [displayCurrency, debouncedDebtBudget]);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   async function handleAdd(e: React.FormEvent) {
@@ -98,9 +116,6 @@ export default function WealthPage() {
     load();
   }
 
-  const selectCls =
-    "h-9 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
-
   return (
     <AppShell
       title="Investments & Debt Payoff"
@@ -108,17 +123,41 @@ export default function WealthPage() {
       onSynced={load}
     >
       <div className="space-y-6">
-        {invAccounts.length > 0 && (
+        {invAccounts.length === 0 ? (
+          <Card className="border-dashed">
+            <CardContent className="py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3 text-center sm:text-left">
+                <Landmark className="h-6 w-6 text-muted-foreground shrink-0 hidden sm:block" />
+                <div>
+                  <div className="text-sm font-medium">No investment accounts configured yet</div>
+                  <p className="text-xs text-muted-foreground">
+                    Create an account with type &quot;Investment&quot; first so holdings can link to it.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/accounts"
+                className={buttonVariants({ variant: "outline", size: "sm", className: "shrink-0" })}
+              >
+                Open Accounts
+              </Link>
+            </CardContent>
+          </Card>
+        ) : (
           <Card>
             <CardContent className="pt-6">
               <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
-                <select value={accountId} onChange={(e) => setAccountId(Number(e.target.value))} className={selectCls}>
+                <NativeSelect
+                  value={accountId}
+                  onChange={(e) => setAccountId(Number(e.target.value))}
+                  className="w-auto"
+                >
                   {invAccounts.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
                 <Input
                   required
                   value={symbol}
@@ -133,16 +172,16 @@ export default function WealthPage() {
                   placeholder="Asset Name"
                   className="flex-1 min-w-[160px]"
                 />
-                <select
+                <NativeSelect
                   value={assetClass}
                   onChange={(e) => setAssetClass(e.target.value as HoldingRow["assetClass"])}
-                  className={selectCls}
+                  className="w-auto"
                 >
                   <option value="etf">ETF</option>
                   <option value="equity">Equity</option>
                   <option value="crypto">Crypto</option>
                   <option value="bond">Bond</option>
-                </select>
+                </NativeSelect>
                 <Input
                   required
                   type="number"
@@ -166,15 +205,18 @@ export default function WealthPage() {
                   placeholder="Price"
                   className="w-24"
                 />
-                <select
+                <NativeSelect
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                  className={selectCls}
+                  className="w-auto"
                 >
-                  <option value="EUR">EUR</option>
-                  <option value="DKK">DKK</option>
-                </select>
-                <Button type="submit" className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold gap-1.5">
+                  {SUPPORTED_CURRENCIES.map((curr) => (
+                    <option key={curr} value={curr}>
+                      {curr}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <Button type="submit" className="font-semibold gap-1.5">
                   <Plus className="h-4 w-4" />
                   Add
                 </Button>
@@ -210,7 +252,7 @@ export default function WealthPage() {
                   const pnl = valueMinor - costMinor;
                   return (
                     <TableRow key={h.id}>
-                      <TableCell className="font-mono font-semibold text-cyan-400 text-xs">{h.symbol}</TableCell>
+                      <TableCell className="font-mono font-semibold text-cyan-600 dark:text-cyan-400 text-xs">{h.symbol}</TableCell>
                       <TableCell className="text-xs">{h.name}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className="uppercase text-[10px]">
@@ -228,7 +270,7 @@ export default function WealthPage() {
                       </TableCell>
                       <TableCell
                         className={`text-right font-semibold tabular-nums text-xs ${
-                          pnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                          pnl >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                         }`}
                       >
                         {formatNative(pnl, h.currency, { showSign: true })}
@@ -237,8 +279,9 @@ export default function WealthPage() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          onClick={() => handleDelete(h.id)}
-                          className="h-7 w-7 text-muted-foreground hover:text-rose-400"
+                          onClick={() => setConfirmDeleteHolding(h)}
+                          aria-label={`Delete holding ${h.symbol}`}
+                          className="h-7 w-7 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -273,8 +316,10 @@ export default function WealthPage() {
             <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {[payoff.avalanche, payoff.snowball].map((res) => (
                 <div key={res.strategy} className="rounded-lg border border-border bg-muted/40 p-4">
-                  <div className="text-xs uppercase font-semibold text-emerald-400">{res.strategy}</div>
-                  <div className="text-xl font-bold mt-1">{res.monthsToPayoff} months to debt-free</div>
+                  <div className="text-xs uppercase font-semibold text-emerald-600 dark:text-emerald-400">{res.strategy}</div>
+                  <div className="text-xl font-bold mt-1">
+                    {res.monthsToPayoff} {res.monthsToPayoff === 1 ? "month" : "months"} to debt-free
+                  </div>
                   <div className="text-xs text-muted-foreground mt-1 tabular-nums">
                     Total interest: {formatNative(res.totalInterestPaidMinor, displayCurrency)}
                   </div>
@@ -284,6 +329,23 @@ export default function WealthPage() {
           )}
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteHolding !== null}
+        onOpenChange={(open) => !open && setConfirmDeleteHolding(null)}
+        title="Delete Holding?"
+        description={
+          confirmDeleteHolding
+            ? `Permanently delete holding "${confirmDeleteHolding.symbol} (${confirmDeleteHolding.name})"?`
+            : ""
+        }
+        confirmLabel="Delete Holding"
+        onConfirm={async () => {
+          if (confirmDeleteHolding) {
+            await handleDelete(confirmDeleteHolding.id);
+          }
+        }}
+      />
     </AppShell>
   );
 }
