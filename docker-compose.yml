@@ -3,11 +3,12 @@ services:
     build: .
     container_name: monolith-finance
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:${PORT:-3000}"
     volumes:
       - ./data:/app/data
     environment:
       - NODE_ENV=production
+      - PORT=${PORT:-3000}
       - DATABASE_PATH=/app/data/finance.db
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-smallthinker:3b}

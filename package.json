@@ -16,13 +16,13 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "dev": "next dev",
-    "dev:https": "next dev --experimental-https",
-    "dev:lan": "next dev -H 0.0.0.0",
+    "dev": "node scripts/run-next.mjs dev",
+    "dev:https": "node scripts/run-next.mjs dev --experimental-https",
+    "dev:lan": "node scripts/run-next.mjs dev -H 0.0.0.0",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/run-next.mjs start",
     "start:https": "node scripts/https-server.mjs",
-    "start:lan": "next start -H 0.0.0.0",
+    "start:lan": "node scripts/run-next.mjs start -H 0.0.0.0",
     "start:lan:https": "HOST=0.0.0.0 node scripts/https-server.mjs",
     "lint": "eslint",
     "test": "vitest run",

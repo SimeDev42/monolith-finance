@@ -5,10 +5,16 @@ import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { loadDotEnv, resolvePort } from "./load-env.mjs";
 
-const PORT = Number(process.env.PORT || 3000);
+loadDotEnv();
+
+const PORT = resolvePort(process.env.PORT, 3000);
 const HOST = process.env.HOST || "127.0.0.1";
-const INTERNAL_PORT = Number(process.env.INTERNAL_PORT || 3001);
+const INTERNAL_PORT = resolvePort(
+  process.env.INTERNAL_PORT,
+  PORT === 65535 ? 65534 : PORT + 1
+);
 
 const certDir = path.join(process.cwd(), "data", ".certs");
 const certPath = path.join(certDir, "localhost.pem");

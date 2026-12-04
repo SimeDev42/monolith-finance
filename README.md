@@ -168,6 +168,7 @@ See [`.env.example`](.env.example) for a commented template.
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `PORT` | `3000` | Server listen port used by local dev/start, HTTPS proxy, and Docker Compose |
 | `DASHBOARD_PASSWORD` | *(empty)* | Optional static password override; leave empty to set up and rotate password in UI |
 | `AUTH_SECRET` | *(auto)* | Optional HMAC secret for session cookies (auto-generated & persisted if omitted) |
 | `TRUST_PROXY` | `0` | Set to `1` behind a trusted reverse proxy (Caddy/Nginx) for client-IP rate limiting |
