@@ -17,10 +17,10 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Monolith — Personal Finance & Encrypted Vault",
-  description: "Local-first multi-currency personal finance dashboard & privacy-first document vault",
+  description: "Track your net worth, cash flow, and documents privately on your own hardware.",
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("monolith_theme")||localStorage.getItem("nordicledger_theme");if(t==="light"){document.documentElement.classList.remove("dark");}else{document.documentElement.classList.add("dark");}}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("monolith_theme");if(t==="light"){document.documentElement.classList.remove("dark");}else{document.documentElement.classList.add("dark");}}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
+import { MonolithMark } from "@/components/MonolithMark";
 import { useTheme } from "@/components/ThemeProvider";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -145,21 +146,13 @@ export default function LoginPage() {
           }}
         />
 
-        <div className="relative flex items-center gap-3">
-          <div className="h-8 w-8 rounded-lg bg-foreground text-background flex items-center justify-center font-semibold text-sm">
-            M
-          </div>
+        <div className="relative flex items-center gap-2.5">
+          <MonolithMark className="size-8" />
           <span className="font-semibold tracking-tight text-sm">Monolith</span>
-          <span className="rounded-md border border-border bg-background/60 px-2 py-0.5 font-mono text-[10px] tracking-wider text-muted-foreground">
-            LOCAL VAULT
-          </span>
         </div>
 
         <div className="relative max-w-md space-y-6">
           <div className="space-y-3">
-            <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
-              ZERO-CLOUD PERSONAL LEDGER
-            </p>
             <h1 className="text-3xl xl:text-[2.15rem] font-semibold tracking-tight leading-[1.14]">
               Your finances, encrypted on your own hardware.
             </h1>
@@ -192,7 +185,7 @@ export default function LoginPage() {
         </div>
 
         <p className="relative font-mono text-[11px] text-muted-foreground/75">
-          Self-hosted · Session locks automatically on restart
+          Self-hosted. Session locks automatically on restart.
         </p>
       </aside>
 
@@ -200,9 +193,7 @@ export default function LoginPage() {
       <main className="relative flex flex-col justify-between p-6 sm:p-10">
         <div className="flex items-center justify-between">
           <div className="flex lg:hidden items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-foreground text-background flex items-center justify-center font-semibold text-sm">
-              M
-            </div>
+            <MonolithMark className="size-8" />
             <span className="font-semibold tracking-tight text-sm">Monolith</span>
           </div>
 
@@ -222,7 +213,7 @@ export default function LoginPage() {
           <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-3 py-1 text-[11px] font-mono text-muted-foreground mb-5">
             {configured === false ? (
               <>
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-emerald-text)]" />
                 <span>First-time setup</span>
               </>
             ) : needsVaultUnlock ? (

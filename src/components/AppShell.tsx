@@ -27,6 +27,7 @@ import {
   Download,
 } from "lucide-react";
 import { useCurrency } from "./CurrencyContext";
+import { MonolithMark } from "./MonolithMark";
 import { useTheme } from "./ThemeProvider";
 import { useToast } from "./ToastProvider";
 import { Button } from "@/components/ui/button";
@@ -206,9 +207,7 @@ export function AppShell({
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col h-full overflow-hidden border-r border-sidebar-border bg-sidebar/95 px-3.5 py-5">
         <div className="flex items-center gap-2.5 px-2.5 mb-6">
-          <div className="h-8 w-8 rounded-lg bg-foreground text-background flex items-center justify-center font-semibold text-sm">
-            M
-          </div>
+          <MonolithMark className="size-8" />
           <div>
             <div className="font-semibold tracking-tight text-sm">Monolith</div>
             <div className="text-[11px] text-muted-foreground">Personal Finance</div>
@@ -251,14 +250,14 @@ export function AppShell({
 
           <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border text-[11px] text-muted-foreground flex items-center justify-between gap-2">
             <span className="font-medium inline-flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-emerald-text)]" />
               Vault
             </span>
             <span
               className={`font-medium ${
                 vaultUnlocked === false
                   ? "text-amber-500 dark:text-amber-400"
-                  : "text-emerald-500 dark:text-emerald-400"
+                  : "text-[var(--accent-emerald-text)]"
               }`}
             >
               {vaultUnlocked === false ? "Locked" : "Encrypted (AES-256)"}
@@ -291,9 +290,7 @@ export function AppShell({
                 <SheetContent side="left" className="w-60 flex flex-col p-4">
                   <SheetHeader className="text-left mb-4">
                     <SheetTitle className="flex items-center gap-2.5 text-base">
-                      <span className="h-7 w-7 rounded-lg bg-foreground text-background flex items-center justify-center font-semibold text-sm">
-                        M
-                      </span>
+                      <MonolithMark className="size-7" />
                       Monolith
                     </SheetTitle>
                   </SheetHeader>

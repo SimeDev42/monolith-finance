@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="Monolith — Local-first personal finance dashboard and encrypted document vault">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="Monolith — Track your net worth, cash flow, and documents privately on your own hardware">
   <defs>
     <clipPath id="cardClipLight">
       <rect x="1" y="1" width="1198" height="318" rx="20" />
     </clipPath>
     <pattern id="gridLight" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#0f172a" stroke-opacity="0.045" stroke-width="1" />
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#0b0d12" stroke-opacity="0.045" stroke-width="1" />
     </pattern>
     <radialGradient id="gridFadeLight" cx="35%" cy="42%" r="65%">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="1" />
@@ -14,8 +14,8 @@
       <rect x="0" y="0" width="1200" height="320" fill="url(#gridFadeLight)" />
     </mask>
     <radialGradient id="sheenLight" cx="50%" cy="0%" r="60%">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.08" />
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+      <stop offset="0%" stop-color="#059669" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#059669" stop-opacity="0" />
     </radialGradient>
   </defs>
 
@@ -25,38 +25,37 @@
     <rect x="0" y="0" width="1200" height="320" fill="url(#gridLight)" mask="url(#gridMaskLight)" />
   </g>
 
-  <rect x="1" y="1" width="1198" height="318" rx="20" fill="none" stroke="#e4e4e7" stroke-width="1" />
+  <rect x="1" y="1" width="1198" height="318" rx="20" fill="none" stroke="#e4e5e9" stroke-width="1" />
 
-  <!-- Top-right architectural status mark -->
-  <g transform="translate(1120, 80)">
-    <circle cx="-156" cy="-4" r="3.5" fill="#10b981" />
-    <text x="0" y="0" text-anchor="end" fill="#71717a" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="2">OPEN SOURCE · MIT</text>
+  <!-- Top-right MIT status -->
+  <text x="1120" y="84" text-anchor="end" fill="#555a66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500">MIT Open Source</text>
+
+  <!-- Three-pillar chamfered Monolith mark -->
+  <g transform="translate(80, 62) scale(2.125)">
+    <rect x="4" y="13" width="6" height="15" rx="1.5" fill="#0b0d12" fill-opacity="0.75" />
+    <path d="M12.5 10.2 L19.5 7.4 L19.5 26.5 C19.5 27.328 18.828 28 18 28 L14 28 C13.172 28 12.5 27.328 12.5 26.5 Z" fill="#0b0d12" />
+    <path d="M12.5 6.8 C12.5 6.18 12.88 5.62 13.46 5.4 L18.46 3.45 C18.98 3.25 19.5 3.63 19.5 4.18 L19.5 6.1 L12.5 8.9 Z" fill="#059669" />
+    <rect x="22" y="10" width="6" height="18" rx="1.5" fill="#0b0d12" fill-opacity="0.85" />
   </g>
 
-  <!-- Geometric Monolith Emblem -->
-  <rect x="80" y="62" width="68" height="68" rx="16" fill="#111318" />
-  <path d="M 98 113 L 98 80 L 114 99 L 130 80 L 130 113" fill="none" stroke="#fafaf8" stroke-width="5.5" stroke-linecap="square" stroke-linejoin="miter" />
-  <circle cx="137" cy="73" r="4" fill="#10b981" />
-
-  <!-- Wordmark & Eyebrow -->
-  <text x="172" y="80" fill="#52525b" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="2.8">ZERO-CLOUD PERSONAL LEDGER</text>
-  <text x="172" y="128" fill="#111318" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.6">Monolith</text>
+  <!-- Wordmark -->
+  <text x="166" y="114" fill="#0b0d12" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="52" font-weight="600" letter-spacing="-1.8">Monolith</text>
 
   <!-- Subtitle -->
-  <text x="80" y="182" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="400">Local-first personal finance dashboard &amp; encrypted document vault.</text>
+  <text x="80" y="176" fill="#555a66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="400">Track your net worth, cash flow, and documents privately on your own hardware.</text>
 
   <!-- Spec Pills -->
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="1.1">
-    <rect x="80" y="228" width="178" height="34" rx="9" fill="#ffffff" stroke="#e4e4e7" stroke-width="1" />
-    <text x="169" y="249" text-anchor="middle" fill="#18181b">AES-256-GCM VAULT</text>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500">
+    <rect x="80" y="226" width="166" height="36" rx="9" fill="#ffffff" stroke="#e4e5e9" stroke-width="1" />
+    <text x="163" y="248" text-anchor="middle" fill="#0b0d12">AES-256-GCM Vault</text>
 
-    <rect x="272" y="228" width="194" height="34" rx="9" fill="#ffffff" stroke="#e4e4e7" stroke-width="1" />
-    <text x="369" y="249" text-anchor="middle" fill="#18181b">8 CURRENCIES · ECB FX</text>
+    <rect x="260" y="226" width="184" height="36" rx="9" fill="#ffffff" stroke="#e4e5e9" stroke-width="1" />
+    <text x="352" y="248" text-anchor="middle" fill="#0b0d12">8 Currencies + ECB FX</text>
 
-    <rect x="480" y="228" width="246" height="34" rx="9" fill="#ffffff" stroke="#e4e4e7" stroke-width="1" />
-    <text x="603" y="249" text-anchor="middle" fill="#18181b">31 EUROPEAN PSD2 COUNTRIES</text>
+    <rect x="458" y="226" width="218" height="36" rx="9" fill="#ffffff" stroke="#e4e5e9" stroke-width="1" />
+    <text x="567" y="248" text-anchor="middle" fill="#0b0d12">31 European PSD2 Countries</text>
 
-    <rect x="740" y="228" width="160" height="34" rx="9" fill="#ffffff" stroke="#e4e4e7" stroke-width="1" />
-    <text x="820" y="249" text-anchor="middle" fill="#18181b">LOCAL OLLAMA AI</text>
+    <rect x="690" y="226" width="144" height="36" rx="9" fill="#ffffff" stroke="#e4e5e9" stroke-width="1" />
+    <text x="762" y="248" text-anchor="middle" fill="#0b0d12">Local Ollama AI</text>
   </g>
 </svg>
