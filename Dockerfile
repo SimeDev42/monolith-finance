@@ -22,7 +22,7 @@ ENV PORT=3000
 ENV DATABASE_PATH=/app/data/finance.db
 
 # poppler-utils enables local pdftotext extraction for Document Vault PDFs out of the box
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils openssl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils openssl gosu && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/next.config.ts ./next.config.ts
@@ -32,10 +32,10 @@ COPY --from=builder --chown=node:node /app/public ./public
 COPY --from=builder --chown=node:node /app/scripts ./scripts
 COPY --from=builder --chown=node:node /app/src ./src
 
-RUN mkdir -p /app/data && chown -R node:node /app/data
-USER node
+RUN chmod +x /app/scripts/docker-entrypoint.sh && mkdir -p /app/data && chown -R node:node /app/data
 
 EXPOSE 3000
 VOLUME ["/app/data"]
 
+ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
 CMD ["npm", "run", "start"]
