@@ -133,6 +133,7 @@ Enable Banking requires an **`https://`** redirect URL for OAuth callbacks. Mono
    ENABLE_BANKING_PRIVATE_KEY_PATH=./enable-banking-private.pem
    ENABLE_BANKING_REDIRECT_URL=https://localhost:3000/api/enable-banking/callback
    ```
+   *(If running with **Docker**, place the `.pem` file inside `./data/` — it is detected automatically — or pass the key inline via `ENABLE_BANKING_PRIVATE_KEY` in `.env`.)*
 2. Build and start over HTTPS:
    ```bash
    npm run build
@@ -171,11 +172,11 @@ See [`.env.example`](.env.example) for a commented template.
 | `PORT` | `3000` | Server listen port used by local dev/start, HTTPS proxy, and Docker Compose |
 | `DASHBOARD_PASSWORD` | *(empty)* | Optional static password override; leave empty to set up and rotate password in UI |
 | `AUTH_SECRET` | *(auto)* | Optional HMAC secret for session cookies (auto-generated & persisted if omitted) |
-| `TRUST_PROXY` | `0` | Set to `1` behind a trusted reverse proxy (Caddy/Nginx) for client-IP rate limiting |
+| `TRUST_PROXY` | `0` | Set to `1` (or `true`) behind a reverse proxy (Caddy/Nginx/Traefik) to honor `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-For` for HTTPS cookies, login redirects, OAuth callbacks, and rate limiting |
 | `DATABASE_PATH` | `./data/finance.db` | Path to the encrypted SQLite database file |
 | `ENABLE_BANKING_APP_ID` | *(empty)* | Enable Banking application UUID (optional) |
 | `ENABLE_BANKING_PRIVATE_KEY` | *(empty)* | Inline RSA PEM private key with `\n` escapes (alternative to key file path) |
-| `ENABLE_BANKING_PRIVATE_KEY_PATH` | `./enable-banking-private.pem` | Path to Enable Banking RSA private key |
+| `ENABLE_BANKING_PRIVATE_KEY_PATH` | `./enable-banking-private.pem` | Path to Enable Banking RSA private key (in Docker, `./data/<filename>` is also checked automatically) |
 | `ENABLE_BANKING_BASE_URL` | `https://api.enablebanking.com` | Enable Banking API base URL |
 | `ENABLE_BANKING_REDIRECT_URL` | *(auto)* | OAuth callback URL override (must match Enable Banking app settings) |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | Local or LAN Ollama server URL |
