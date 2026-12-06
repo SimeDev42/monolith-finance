@@ -1,6 +1,6 @@
 {
   "name": "monolith-finance",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Local-first multi-currency personal finance dashboard & encrypted document vault",
   "license": "MIT",
   "private": false,
