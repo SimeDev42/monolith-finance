@@ -8,6 +8,7 @@ import {
   rotateSessionVersionInTx,
 } from "@/lib/auth/password";
 import { checkRateLimit, recordFailedAttempt } from "@/lib/auth/rate-limit";
+import { getClientIp, isHttpsRequest } from "@/lib/auth/request-origin";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
 import { initializeOrUnlockVault } from "@/lib/security/vault";
 
@@ -16,10 +17,7 @@ const setupSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  const clientKey =
-    process.env.TRUST_PROXY === "1"
-      ? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "setup"
-      : "setup";
+  const clientKey = getClientIp(request, "setup");
   const rl = checkRateLimit(clientKey);
   if (!rl.allowed) {
     return NextResponse.json(
@@ -65,9 +63,7 @@ export async function POST(request: NextRequest) {
 
   await initializeOrUnlockVault(parsed.data.password, sqlite);
   const token = await signSessionToken(sessionVersion);
-  const isHttps =
-    request.headers.get("x-forwarded-proto") === "https" ||
-    request.nextUrl.protocol === "https:";
+  const isHttps = isHttpsRequest(request);
 
   const res = NextResponse.json({ ok: true });
   res.cookies.set(SESSION_COOKIE_NAME, token, {

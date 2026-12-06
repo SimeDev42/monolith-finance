@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getSessionVersion } from "@/lib/auth/password";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
+import { getRequestOrigin } from "@/lib/auth/request-origin";
 import { isVaultUnlocked } from "@/lib/security/vault";
 
 const PUBLIC_PATHS = [
@@ -23,6 +24,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const origin = getRequestOrigin(request);
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const expectedVersion = await getSessionVersion();
   const isValid = await verifySessionToken(token, expectedVersion);
@@ -31,7 +33,7 @@ export async function proxy(request: NextRequest) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = new URL("/login", origin);
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);
   }
@@ -51,7 +53,7 @@ export async function proxy(request: NextRequest) {
         { status: 423 }
       );
     }
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = new URL("/login", origin);
     loginUrl.searchParams.set("reason", "vault_locked");
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);

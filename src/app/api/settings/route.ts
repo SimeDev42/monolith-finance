@@ -37,6 +37,7 @@ import {
   verifyDashboardPassword,
 } from "@/lib/auth/password";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+import { isHttpsRequest } from "@/lib/auth/request-origin";
 import { isVaultUnlocked, rewrapVaultKey } from "@/lib/security/vault";
 
 export async function GET(request: NextRequest) {
@@ -189,9 +190,7 @@ export async function POST(request: NextRequest) {
     });
 
     const freshToken = await signSessionToken(nextSessionVersion);
-    const isHttps =
-      request.headers.get("x-forwarded-proto") === "https" ||
-      request.nextUrl.protocol === "https:";
+    const isHttps = isHttpsRequest(request);
     const res = NextResponse.json({ ok: true });
     res.cookies.set(SESSION_COOKIE_NAME, freshToken, {
       httpOnly: true,

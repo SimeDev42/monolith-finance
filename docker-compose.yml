@@ -4,19 +4,18 @@ services:
     container_name: monolith-finance
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - ./data:/app/data
+      # Optional: if using ENABLE_BANKING_PRIVATE_KEY_PATH, either place the .pem inside ./data/
+      # or mount it read-only here: - ./enable-banking-private.pem:/app/enable-banking-private.pem:ro
     environment:
       - NODE_ENV=production
       - PORT=${PORT:-3000}
       - DATABASE_PATH=/app/data/finance.db
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-smallthinker:3b}
-      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-}
-      - ENABLE_BANKING_APP_ID=${ENABLE_BANKING_APP_ID:-}
-      - ENABLE_BANKING_PRIVATE_KEY=${ENABLE_BANKING_PRIVATE_KEY:-}
-      - ENABLE_BANKING_REDIRECT_URL=${ENABLE_BANKING_REDIRECT_URL:-}
-      - TRUST_PROXY=${TRUST_PROXY:-0}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped

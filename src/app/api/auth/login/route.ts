@@ -7,6 +7,7 @@ import {
   verifyDashboardPassword,
 } from "@/lib/auth/password";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+import { getClientIp, isHttpsRequest } from "@/lib/auth/request-origin";
 import { checkRateLimit, clearAttempts, recordFailedAttempt } from "@/lib/auth/rate-limit";
 import { initializeOrUnlockVault } from "@/lib/security/vault";
 import { ensureAutoSyncSchedulerStarted } from "@/lib/enable-banking/auto-sync";
@@ -15,16 +16,8 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-function getClientKey(request: NextRequest): string {
-  if (process.env.TRUST_PROXY === "1") {
-    const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-    if (forwarded) return forwarded;
-  }
-  return "local";
-}
-
 export async function POST(request: NextRequest) {
-  const clientKey = getClientKey(request);
+  const clientKey = getClientIp(request, "local");
   const rl = checkRateLimit(clientKey);
   if (!rl.allowed) {
     return NextResponse.json(
@@ -65,9 +58,7 @@ export async function POST(request: NextRequest) {
 
   const sessionVersion = await ensureSessionVersion();
   const token = await signSessionToken(sessionVersion);
-  const isHttps =
-    request.headers.get("x-forwarded-proto") === "https" ||
-    request.nextUrl.protocol === "https:";
+  const isHttps = isHttpsRequest(request);
   const res = NextResponse.json({ ok: true });
   res.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,

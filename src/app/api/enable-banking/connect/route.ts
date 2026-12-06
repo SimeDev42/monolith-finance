@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
   const cfg = getEnableBankingConfig();
   if (!cfg.isConfigured) {
     return NextResponse.json(
-      { error: "Enable Banking is not configured in .env.local" },
+      { error: cfg.configError || "Enable Banking is not configured in .env" },
       { status: 400 }
     );
   }
