@@ -1,6 +1,11 @@
 import { db, appSettings, bankConnections } from "@/db";
 import { eq, inArray } from "drizzle-orm";
 import { isVaultUnlocked } from "@/lib/security/vault";
+import {
+  getSaxoPublicStatus,
+  getValidSaxoAccessToken,
+  syncSaxoPortfolio,
+} from "@/lib/saxo/sync";
 import { syncBankConnection } from "./sync";
 
 export const MIN_AUTO_SYNC_MINUTES = 15;
@@ -18,6 +23,8 @@ export interface AutoSyncLastResult {
   syncedConnections: number;
   expiredConnections: number;
   newTransactions: number;
+  saxoSyncedAccounts?: number;
+  saxoSyncedPositions?: number;
   errors: string[];
 }
 
@@ -183,7 +190,24 @@ export async function runAutoSyncTick(): Promise<void> {
   }
 
   const cfg = await getAutoSyncConfig();
-  if (!cfg.enabled || !isAutoSyncDue(cfg.enabled, cfg.intervalMinutes, cfg.lastRunAt)) {
+  if (!cfg.enabled) {
+    return;
+  }
+
+  const saxoStatus = await getSaxoPublicStatus().catch(() => null);
+  const saxoReady = Boolean(saxoStatus?.connected && !saxoStatus.needsReauth);
+
+  // Keep Saxo's sliding refresh token alive even when sync frequency is multi-hour
+  if (saxoReady && saxoStatus) {
+    const expMs = saxoStatus.accessExpiresAt ? Date.parse(saxoStatus.accessExpiresAt) : 0;
+    if (!Number.isFinite(expMs) || Date.now() >= expMs - 5 * 60_000) {
+      await getValidSaxoAccessToken().catch((err) => {
+        console.error("[auto-sync] Saxo token keep-alive failed:", err);
+      });
+    }
+  }
+
+  if (!isAutoSyncDue(cfg.enabled, cfg.intervalMinutes, cfg.lastRunAt)) {
     return;
   }
 
@@ -193,19 +217,43 @@ export async function runAutoSyncTick(): Promise<void> {
       .select({ id: bankConnections.id })
       .from(bankConnections)
       .where(eq(bankConnections.status, "active"));
-    if (activeConns.length === 0) {
+
+    if (activeConns.length === 0 && !saxoReady) {
       return;
     }
 
-    const res = await syncAllActiveConnections();
     const ranAt = new Date().toISOString();
-    const summary: AutoSyncLastResult = {
+    let summary: AutoSyncLastResult = {
       ranAt,
-      syncedConnections: res.syncedConnections,
-      expiredConnections: res.expiredConnections,
-      newTransactions: res.newTransactions,
-      errors: res.errors,
+      syncedConnections: 0,
+      expiredConnections: 0,
+      newTransactions: 0,
+      errors: [],
     };
+
+    if (activeConns.length > 0) {
+      const res = await syncAllActiveConnections();
+      summary = {
+        ranAt,
+        syncedConnections: res.syncedConnections,
+        expiredConnections: res.expiredConnections,
+        newTransactions: res.newTransactions,
+        errors: res.errors,
+      };
+    }
+
+    if (saxoReady) {
+      try {
+        const saxoRes = await syncSaxoPortfolio();
+        summary.saxoSyncedAccounts = saxoRes.syncedAccounts;
+        summary.saxoSyncedPositions = saxoRes.syncedPositions;
+      } catch (saxoErr) {
+        const msg = saxoErr instanceof Error ? saxoErr.message : "Sync failed";
+        summary.errors.push(`Saxo: ${msg}`);
+        console.error("[auto-sync] Background Saxo sync error:", saxoErr);
+      }
+    }
+
     await upsertSetting(KEY_LAST_RUN_AT, ranAt);
     await upsertSetting(KEY_LAST_RESULT, JSON.stringify(summary));
   } catch (err) {

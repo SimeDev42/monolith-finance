@@ -11,6 +11,7 @@ const PUBLIC_PATHS = [
   "/api/auth/setup",
   "/api/auth/status",
   "/api/enable-banking/callback",
+  "/api/saxo/callback",
 ];
 
 export async function proxy(request: NextRequest) {

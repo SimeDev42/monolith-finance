@@ -40,7 +40,10 @@
   - Segmented type tabs, clearable search, month stepper, sorting, active filter chips, live `In` / `Out` filtered totals, inline editing, rules engine, and full numbered pagination.
 - **European Open Banking (31 Countries) & Automatic Background Sync**
   - Connect live bank accounts across 31 EEA countries + the UK via [Enable Banking](https://enablebanking.com), or import CSV statements and manage offline accounts manually.
-  - **Automatic Background Bank Sync:** Enable unattended syncing in **Settings → General & Banks** with customizable intervals (`15 min` – `24h` or custom minutes), running only while your vault is unlocked.
+  - **Automatic Background Bank & Saxo Sync:** Enable unattended syncing in **Settings → General & Banks** with customizable intervals (`15 min` – `24h` or custom minutes), running only while your vault is unlocked.
+- **Saxo Bank Investment Portfolio (Read-Only)**
+  - Connect your personal Saxo Bank account (`live` or `sim`) via OAuth2 on `/wealth` to read total valuation, cash balance, and open positions into **Wealth & Debt** and **Net Worth**.
+  - Strictly read-only `GET /port/v1/*` endpoints, AES-256-GCM encrypted OAuth tokens at rest, and automatic sliding token keep-alive when Background Sync is enabled.
 - **4-Stage Privacy-First Document Vault**
   - **Extract → Deterministic Censor → Local AI Translation & Structuring → SHA-256 Locked Safe Vault**.
   - Uploaded PDFs and images are processed in temp storage with owner-only read/write permissions (`chmod 600`) and immediately shredded inside `finally` blocks.
@@ -58,6 +61,7 @@ flowchart LR
   User["Browser UI (Next.js App Router)"] -->|"HttpOnly Session Cookie"| Proxy["Auth & Vault Lock Proxy"]
   Proxy -->|"In-Memory scrypt DEK"| Vault["AES-256-GCM Encrypted SQLite"]
   Proxy -->|"On-Demand & Scheduled Sync"| EB["Enable Banking PSD2 (Optional)"]
+  Proxy -->|"Read-Only Portfolio Sync"| Saxo["Saxo Bank OpenAPI (Optional)"]
   Proxy -->|"ECB Reference Rates"| FX["Frankfurter FX API"]
   Proxy -->|"PII-Redacted Prompts Only"| Ollama["Local / LAN Ollama (Optional)"]
   Proxy -->|"Owner-Only Temp File (Deleted Immediately)"| OCR["pdftotext / Python OCR (Optional)"]
@@ -179,6 +183,10 @@ See [`.env.example`](.env.example) for a commented template.
 | `ENABLE_BANKING_PRIVATE_KEY_PATH` | `./enable-banking-private.pem` | Path to Enable Banking RSA private key (in Docker, `./data/<filename>` is also checked automatically) |
 | `ENABLE_BANKING_BASE_URL` | `https://api.enablebanking.com` | Enable Banking API base URL |
 | `ENABLE_BANKING_REDIRECT_URL` | *(auto)* | OAuth callback URL override (must match Enable Banking app settings) |
+| `SAXO_ENV` | `live` | Saxo Bank OpenAPI environment (`live` or `sim`) |
+| `SAXO_APP_KEY` | *(empty)* | Saxo Bank OpenAPI Application Key / Client ID (read-only portfolio sync) |
+| `SAXO_APP_SECRET` | *(empty)* | Saxo Bank OpenAPI Application Secret |
+| `SAXO_REDIRECT_URI` | *(auto)* | Optional OAuth callback override (`/api/saxo/callback`) |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | Local or LAN Ollama server URL |
 | `OLLAMA_MODEL` | `smallthinker:3b` | Default Ollama model tag (also switchable in Settings) |
 | `PDF_PYTHON_BIN` | *(auto)* | Custom Python executable for scanned PDF/image OCR (falls back to `.venv-pdf` then `pdftotext`) |

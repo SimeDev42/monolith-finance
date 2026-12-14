@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
-import { Landmark, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, Landmark, Link2, Plus, RefreshCw, Trash2, Unlink } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useCurrency } from "@/components/CurrencyContext";
@@ -12,6 +12,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Table,
   TableBody,
@@ -40,6 +41,18 @@ interface PayoffResult {
   payoffOrder: string[];
 }
 
+interface SaxoStatusState {
+  configured: boolean;
+  configError: string | null;
+  env: "live" | "sim";
+  connected: boolean;
+  needsReauth: boolean;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  accountCount: number;
+  positionCount: number;
+}
+
 export default function WealthPage() {
   const { displayCurrency, formatNative, formatConverted } = useCurrency();
   const [holdings, setHoldings] = useState<HoldingRow[]>([]);
@@ -57,22 +70,53 @@ export default function WealthPage() {
   const [currentPriceMajor, setCurrentPriceMajor] = useState("");
   const [currency, setCurrency] = useState<CurrencyCode>("EUR");
   const [confirmDeleteHolding, setConfirmDeleteHolding] = useState<HoldingRow | null>(null);
+  const [saxoStatus, setSaxoStatus] = useState<SaxoStatusState | null>(null);
+  const [saxoBusy, setSaxoBusy] = useState<"connect" | "sync" | "disconnect" | null>(null);
+  const [saxoNotice, setSaxoNotice] = useState<{ tone: "success" | "error"; text: string } | null>(
+    null
+  );
+  const [confirmDisconnectSaxo, setConfirmDisconnectSaxo] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedDebtBudget(debtBudget), 350);
     return () => clearTimeout(t);
   }, [debtBudget]);
 
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active || typeof window === "undefined") return;
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("saxo_connected") === "1") {
+        setSaxoNotice({ tone: "success", text: "Saxo Bank account connected and portfolio synced." });
+      } else if (sp.get("saxo_error")) {
+        setSaxoNotice({
+          tone: "error",
+          text: sp.get("saxo_error") || "Saxo Bank connection failed.",
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
-    const res = await fetch(
-      `/api/wealth?currency=${displayCurrency}&debtBudget=${encodeURIComponent(debouncedDebtBudget)}`
-    );
+    const [res, saxoRes] = await Promise.all([
+      fetch(
+        `/api/wealth?currency=${displayCurrency}&debtBudget=${encodeURIComponent(debouncedDebtBudget)}`
+      ),
+      fetch("/api/saxo/status").catch(() => null),
+    ]);
     if (res.ok) {
       const data = await res.json();
       setHoldings(data.holdings);
       setInvAccounts(data.investmentAccounts);
       setPayoff(data.payoffComparison);
       setAccountId((prev) => prev || data.investmentAccounts[0]?.id || 0);
+    }
+    if (saxoRes && saxoRes.ok) {
+      setSaxoStatus(await saxoRes.json());
     }
   }, [displayCurrency, debouncedDebtBudget]);
 
@@ -116,6 +160,71 @@ export default function WealthPage() {
     load();
   }
 
+  async function handleSaxoConnect() {
+    if (saxoBusy) return;
+    setSaxoBusy("connect");
+    setSaxoNotice(null);
+    try {
+      const res = await fetch("/api/saxo/connect", { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.url) {
+        setSaxoNotice({
+          tone: "error",
+          text: data?.error || "Unable to start Saxo Bank authorization.",
+        });
+        return;
+      }
+      window.location.href = data.url;
+    } finally {
+      setSaxoBusy(null);
+    }
+  }
+
+  async function handleSaxoSync() {
+    if (saxoBusy) return;
+    setSaxoBusy("sync");
+    setSaxoNotice(null);
+    try {
+      const res = await fetch("/api/saxo/sync", { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setSaxoNotice({
+          tone: "error",
+          text: data?.error || "Saxo Bank sync failed.",
+        });
+        if (data?.status) setSaxoStatus(data.status);
+        return;
+      }
+      if (data?.status) setSaxoStatus(data.status);
+      setSaxoNotice({
+        tone: "success",
+        text: `Synced ${data?.syncedAccounts ?? 0} Saxo ${
+          data?.syncedAccounts === 1 ? "account" : "accounts"
+        } and ${data?.syncedPositions ?? 0} open ${
+          data?.syncedPositions === 1 ? "position" : "positions"
+        }.`,
+      });
+      await load();
+    } finally {
+      setSaxoBusy(null);
+    }
+  }
+
+  async function handleSaxoDisconnect() {
+    if (saxoBusy) return;
+    setSaxoBusy("disconnect");
+    setSaxoNotice(null);
+    try {
+      const res = await fetch("/api/saxo/status", { method: "DELETE" });
+      if (res.ok) {
+        setSaxoStatus(await res.json());
+        setSaxoNotice({ tone: "success", text: "Saxo Bank connection removed." });
+      }
+    } finally {
+      setSaxoBusy(null);
+    }
+  }
+
   return (
     <AppShell
       title="Investments & Debt Payoff"
@@ -123,6 +232,122 @@ export default function WealthPage() {
       onSynced={load}
     >
       <div className="space-y-6">
+        {saxoNotice && (
+          <Alert
+            variant={saxoNotice.tone === "error" ? "destructive" : "default"}
+            className={
+              saxoNotice.tone === "success"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : undefined
+            }
+          >
+            <AlertDescription className="text-xs">{saxoNotice.text}</AlertDescription>
+          </Alert>
+        )}
+
+        <Card>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-sm">Saxo Bank Portfolio (Read-Only)</CardTitle>
+                <Badge
+                  variant={
+                    saxoStatus?.connected && !saxoStatus.needsReauth
+                      ? "default"
+                      : saxoStatus?.needsReauth
+                      ? "destructive"
+                      : "secondary"
+                  }
+                >
+                  {saxoStatus?.connected
+                    ? saxoStatus.needsReauth
+                      ? "Session Expired"
+                      : `Connected · ${saxoStatus.env.toUpperCase()}`
+                    : "Not Connected"}
+                </Badge>
+              </div>
+              <CardDescription className="text-xs">
+                {saxoStatus?.connected ? (
+                  <>
+                    {saxoStatus.accountCount}{" "}
+                    {saxoStatus.accountCount === 1 ? "account" : "accounts"},{" "}
+                    {saxoStatus.positionCount}{" "}
+                    {saxoStatus.positionCount === 1 ? "position" : "positions"}
+                    {saxoStatus.lastSyncedAt && (
+                      <>
+                        {" "}
+                        · Last synced{" "}
+                        {new Date(saxoStatus.lastSyncedAt).toLocaleString(undefined, {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
+                      </>
+                    )}
+                  </>
+                ) : saxoStatus?.configured === false ? (
+                  "Add SAXO_APP_KEY and SAXO_APP_SECRET in .env from developer.saxo to enable read-only sync."
+                ) : (
+                  "Connect your personal Saxo OpenAPI account to read balances and open positions."
+                )}
+              </CardDescription>
+              {saxoStatus?.lastError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">{saxoStatus.lastError}</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {saxoStatus?.connected ? (
+                <>
+                  {saxoStatus.needsReauth ? (
+                    <Button
+                      size="sm"
+                      disabled={saxoBusy !== null}
+                      onClick={handleSaxoConnect}
+                      className="gap-1.5 text-xs"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Reconnect
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={saxoBusy !== null}
+                      onClick={handleSaxoSync}
+                      className="gap-1.5 text-xs"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${saxoBusy === "sync" ? "animate-spin" : ""}`}
+                      />
+                      {saxoBusy === "sync" ? "Syncing..." : "Sync Saxo"}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={saxoBusy !== null}
+                    onClick={() => setConfirmDisconnectSaxo(true)}
+                    className="gap-1.5 text-xs text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
+                  >
+                    <Unlink className="h-3.5 w-3.5" />
+                    Disconnect
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant={saxoStatus?.configured ? "default" : "outline"}
+                  disabled={saxoBusy !== null || saxoStatus?.configured === false}
+                  onClick={handleSaxoConnect}
+                  className="gap-1.5 text-xs"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {saxoBusy === "connect" ? "Redirecting..." : "Connect Saxo"}
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+        </Card>
         {invAccounts.length === 0 ? (
           <Card className="border-dashed">
             <CardContent className="py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -345,6 +570,14 @@ export default function WealthPage() {
             await handleDelete(confirmDeleteHolding.id);
           }
         }}
+      />
+      <ConfirmDialog
+        open={confirmDisconnectSaxo}
+        onOpenChange={setConfirmDisconnectSaxo}
+        title="Disconnect Saxo Bank?"
+        description="Remove stored Saxo OAuth tokens from Monolith? Already synced accounts and holdings will stay until you delete them."
+        confirmLabel="Disconnect"
+        onConfirm={handleSaxoDisconnect}
       />
     </AppShell>
   );

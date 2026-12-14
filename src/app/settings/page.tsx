@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
 import { Clock, Download, FileText, Plus, RefreshCw, RotateCcw, Shield, ShieldCheck, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import {
@@ -34,6 +35,8 @@ interface AutoSyncStatus {
     syncedConnections: number;
     expiredConnections: number;
     newTransactions: number;
+    saxoSyncedAccounts?: number;
+    saxoSyncedPositions?: number;
     errors: string[];
   } | null;
 }
@@ -100,6 +103,15 @@ export default function SettingsPage() {
   const [customIntervalMin, setCustomIntervalMin] = useState("360");
   const [savingAutoSync, setSavingAutoSync] = useState(false);
   const [syncingNow, setSyncingNow] = useState(false);
+  const [saxoStatus, setSaxoStatus] = useState<{
+    configured: boolean;
+    env: string;
+    connected: boolean;
+    needsReauth: boolean;
+    lastSyncedAt: string | null;
+    accountCount: number;
+    positionCount: number;
+  } | null>(null);
 
   const showMsg = useCallback(
     (tone: "success" | "error", text: string) => {
@@ -110,11 +122,15 @@ export default function SettingsPage() {
   );
 
   const load = useCallback(async () => {
-    const [res, aiRes, docRes] = await Promise.all([
+    const [res, aiRes, docRes, saxoRes] = await Promise.all([
       fetch("/api/settings"),
       fetch("/api/ai/status"),
       fetch("/api/documents/settings"),
+      fetch("/api/saxo/status").catch(() => null),
     ]);
+    if (saxoRes && saxoRes.ok) {
+      setSaxoStatus(await saxoRes.json());
+    }
     let installedModels: string[] = [];
     if (res.ok) {
       const sData: SettingsData = await res.json();
@@ -379,18 +395,38 @@ export default function SettingsPage() {
     if (syncingNow) return;
     setSyncingNow(true);
     try {
-      const res = await fetch("/api/enable-banking/sync", { method: "POST" });
-      const data = await res.json().catch(() => null);
-      if (data?.syncedConnections > 0) {
-        const count = data.syncedConnections;
-        showMsg(
-          "success",
-          `Synced ${count} ${count === 1 ? "bank" : "banks"}, +${data.newTransactions ?? 0} transactions.`
+      const saxoReady = Boolean(saxoStatus?.connected && !saxoStatus.needsReauth);
+      const [ebRes, saxoRes] = await Promise.all([
+        fetch("/api/enable-banking/sync", { method: "POST" }),
+        saxoReady ? fetch("/api/saxo/sync", { method: "POST" }) : Promise.resolve(null),
+      ]);
+      const ebData = await ebRes.json().catch(() => null);
+      const saxoData = saxoRes ? await saxoRes.json().catch(() => null) : null;
+
+      const parts: string[] = [];
+      if (ebData?.syncedConnections > 0) {
+        const count = ebData.syncedConnections;
+        parts.push(
+          `Synced ${count} ${count === 1 ? "bank" : "banks"} (+${ebData.newTransactions ?? 0} tx)`
         );
+      }
+      if (saxoRes?.ok && saxoData) {
+        parts.push(
+          `Saxo: ${saxoData.syncedAccounts ?? 0} ${
+            saxoData.syncedAccounts === 1 ? "account" : "accounts"
+          }, ${saxoData.syncedPositions ?? 0} positions`
+        );
+      }
+
+      if (parts.length > 0) {
+        showMsg("success", `${parts.join(" · ")}.`);
       } else {
         showMsg(
-          res.ok ? "success" : "error",
-          data?.message || data?.errors?.[0] || "No active bank connections to sync."
+          ebRes.ok && (!saxoRes || saxoRes.ok) ? "success" : "error",
+          saxoData?.error ||
+            ebData?.message ||
+            ebData?.errors?.[0] ||
+            "No active bank or Saxo connections to sync."
         );
       }
       await load();
@@ -554,9 +590,9 @@ export default function SettingsPage() {
           <CardContent className="space-y-4">
             <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-4">
               <div className="space-y-0.5">
-                <div className="text-xs font-medium text-foreground">Automatic Bank Sync</div>
+                <div className="text-xs font-medium text-foreground">Automatic Bank &amp; Saxo Sync</div>
                 <p className="text-xs text-muted-foreground">
-                  Background sync while Monolith is unlocked. PSD2 banks typically allow up to 4 unattended syncs per day.
+                  Syncs Enable Banking &amp; Saxo in the background and keeps Saxo tokens alive while unlocked (PSD2 banks allow ~4/day).
                 </p>
               </div>
               <Switch
@@ -662,7 +698,13 @@ export default function SettingsPage() {
                       <span className="ml-1.5 tabular-nums">
                         ({settings.bankAutoSync.lastResult.syncedConnections}{" "}
                         {settings.bankAutoSync.lastResult.syncedConnections === 1 ? "bank" : "banks"}
-                        , +{settings.bankAutoSync.lastResult.newTransactions} tx)
+                        , +{settings.bankAutoSync.lastResult.newTransactions} tx
+                        {typeof settings.bankAutoSync.lastResult.saxoSyncedAccounts === "number"
+                          ? `, Saxo ${settings.bankAutoSync.lastResult.saxoSyncedAccounts} acc / ${
+                              settings.bankAutoSync.lastResult.saxoSyncedPositions ?? 0
+                            } pos`
+                          : ""}
+                        )
                       </span>
                     )}
                   </div>
@@ -698,6 +740,44 @@ export default function SettingsPage() {
               </Button>
             </div>
           </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1">
+              <CardTitle className="text-sm flex items-center gap-2">
+                Saxo Bank OpenAPI (Read-Only)
+                <Badge
+                  variant={
+                    saxoStatus?.connected && !saxoStatus.needsReauth
+                      ? "default"
+                      : saxoStatus?.needsReauth
+                      ? "destructive"
+                      : "secondary"
+                  }
+                >
+                  {saxoStatus?.connected
+                    ? saxoStatus.needsReauth
+                      ? "Session Expired"
+                      : `Connected · ${saxoStatus.env.toUpperCase()}`
+                    : saxoStatus?.configured
+                    ? "Configured"
+                    : "Not Configured"}
+                </Badge>
+              </CardTitle>
+              <CardDescription className="text-xs">
+                {saxoStatus?.connected
+                  ? `${saxoStatus.accountCount} accounts, ${saxoStatus.positionCount} open positions synced.`
+                  : "Set SAXO_APP_KEY and SAXO_APP_SECRET in .env to read balances and holdings from Saxo."}
+              </CardDescription>
+            </div>
+            <Link
+              href="/wealth"
+              className={buttonVariants({ variant: "outline", size: "sm", className: "shrink-0 text-xs" })}
+            >
+              Manage on Wealth
+            </Link>
+          </CardHeader>
         </Card>
           </TabsContent>
 

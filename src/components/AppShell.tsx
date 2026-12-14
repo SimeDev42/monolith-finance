@@ -174,11 +174,29 @@ export function AppShell({
     setSyncing(true);
     setSyncMessage(null);
     try {
-      const res = await fetch("/api/enable-banking/sync", { method: "POST" });
+      const [res, saxoStatusRes] = await Promise.all([
+        fetch("/api/enable-banking/sync", { method: "POST" }),
+        fetch("/api/saxo/status").catch(() => null),
+      ]);
       const data = await res.json();
+      const saxoStatus = saxoStatusRes?.ok ? await saxoStatusRes.json() : null;
+      const saxoRes =
+        saxoStatus?.connected && !saxoStatus.needsReauth
+          ? await fetch("/api/saxo/sync", { method: "POST" }).catch(() => null)
+          : null;
+      const saxoData = saxoRes?.ok ? await saxoRes.json().catch(() => null) : null;
+
+      const parts: string[] = [];
       if (data.syncedConnections > 0) {
         const count = data.syncedConnections;
-        const msg = `Synced ${count} ${count === 1 ? "bank" : "banks"}, +${data.newTransactions} tx`;
+        parts.push(`${count} ${count === 1 ? "bank" : "banks"} (+${data.newTransactions} tx)`);
+      }
+      if (saxoData) {
+        parts.push(`Saxo (${saxoData.syncedPositions ?? 0} pos)`);
+      }
+
+      if (parts.length > 0) {
+        const msg = `Synced ${parts.join(" · ")}`;
         setSyncMessage(msg);
         toast({ title: msg, tone: "success" });
       } else {
